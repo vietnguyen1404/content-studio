@@ -10,9 +10,12 @@ const W = 1080, H = 1920;
 const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
 const FONT_NAME = 'Be Vietnam Pro';
 
-/** Chữ người dùng gõ → dòng ASS: chuẩn hóa NFC (S0: chuỗi NFD hiện sai dấu), bỏ ký tự điều khiển của ASS. */
+const YELLOW = '&H00E5FF&', WHITE = '&HFFFFFF&'; // ASS ghi màu theo thứ tự xanh dương, xanh lá, đỏ
+
+/** Chữ người dùng gõ → dòng ASS: chuẩn hóa NFC (S0: chuỗi NFD hiện sai dấu), bỏ ký tự điều khiển của ASS, *từ* thành chữ vàng. */
 export function assText(text: string) {
-  return text.normalize('NFC').trim().replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N');
+  return text.normalize('NFC').trim().replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N')
+    .replace(/\*([^*]+)\*/g, `{\\c${YELLOW}}$1{\\c${WHITE}}`);
 }
 /** `hook`: chữ của cảnh mở đầu, là thứ quyết định người xem dừng lại hay lướt qua. */
 function writeAss(file: string, text: string, sec: number, hook: boolean) {
@@ -22,8 +25,9 @@ function writeAss(file: string, text: string, sec: number, hook: boolean) {
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV',
     hook
-      // Hook: chữ to như tiêu đề, đỉnh chữ cách mép trên 270 px (dưới thanh tab của TikTok/Reels), phía trên đầu nhân vật.
-      ? `Style: Default,${FONT_NAME},100,&H00FFFFFF,&H00000000,&H80000000,-1,1,7,0,8,90,90,270`
+      // Hook: chữ to như tiêu đề, viền dày và đổ bóng để nổi trên nền sáng; đỉnh chữ cách mép trên 260 px
+      // (dưới thanh tab của TikTok/Reels), phía trên đầu nhân vật. Chọn ngày 13/12/2026 sau khi so ba kiểu trên khung hình thật.
+      ? `Style: Default,${FONT_NAME},112,&H00FFFFFF,&H00000000,&H99000000,-1,1,10,5,8,70,70,260`
       // Chú thích: đáy chữ cách mép dưới 600 px, tránh vùng caption và nút của TikTok/Reels.
       : `Style: Default,${FONT_NAME},72,&H00FFFFFF,&H00000000,&H80000000,-1,1,5,0,2,90,90,600`, '',
     '[Events]', 'Format: Layer, Start, End, Style, Text',

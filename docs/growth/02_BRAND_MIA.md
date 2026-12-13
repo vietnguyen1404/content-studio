@@ -103,7 +103,7 @@ Video không có giọng đọc, nên giọng của Mia nằm ở chữ trên m�
 
 **Caption:** 1–3 câu. Câu đầu chứa từ khóa tìm kiếm. Câu cuối là một câu hỏi thật hoặc lời hẹn tập sau. App tự thêm câu công khai AI.
 
-> Tất niên công ty mặc gì để không quá lố mà vẫn có ảnh đẹp? Mia chọn công thức này. Công ty bạn tất niên ở đâu, nhà hàng hay ngoài trời? Video có sử dụng hình ảnh AI.
+> Tất niên công ty mặc gì để không quá lố mà vẫn có ảnh đẹp? Mia chọn công thức này. Công ty bạn tất niên ở đâu, nhà hàng hay ngoài trời?
 
 **Comment:** trả lời như nhắn tin cho bạn. Nhắc lại chi tiết người hỏi đã nêu. Kết bằng một câu hỏi ngược khi tự nhiên.
 

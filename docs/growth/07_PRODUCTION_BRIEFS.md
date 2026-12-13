@@ -8,7 +8,7 @@ Quy ước chung cho mọi brief:
 - Độ dài clip chỉ là 4, 6 hoặc 8 giây.
 - Chữ ở cảnh kết (thẻ công thức và lời hẹn tập sau) dài hơn giới hạn 10 từ mà AI viết kịch bản tuân theo: gõ tay vào cảnh sau khi có kịch bản.
 - Nhạc thêm lúc đăng.
-- Caption để app tự thêm câu "Video có sử dụng hình ảnh AI." ở cuối; bật nhãn AI trên cả hai nền tảng.
+- Bật nhãn AI trên cả hai nền tảng.
 - Hashtag viết không dấu. Facebook dùng tối đa 5.
 - Mia: tóc xám khói ngang vai, mái thưa, cao khoảng 1m58 (mô tả cố định trong thư viện Nhân vật).
 

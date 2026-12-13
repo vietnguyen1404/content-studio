@@ -8,7 +8,7 @@ const script: Script = {
     { purpose: 'hook', seconds: 2.8, onScreenText: '3 cách phối blazer', videoPrompt: 'Full body, the woman spins and waves at the camera', showsProduct: false },
     { purpose: 'product', seconds: 4, onScreenText: 'Blazer be dáng suông', videoPrompt: 'Close-up, the woman tugs the blazer lapel', showsProduct: true },
   ],
-  caption: 'Lưu lại nhé! Video có sử dụng hình ảnh AI.',
+  caption: 'Lưu lại nhé!',
   hashtags: ['#blazer', 'phoido'],
 };
 const mia = { id: 'c1', name: 'Mia', description: 'a fictional woman in her mid-20s' };
@@ -48,6 +48,8 @@ test('prompt video: thêm mô tả nhân vật, chỉ thêm yêu cầu mặc đ�
   expect(fullVideoPrompt(hook, mia, [blazer])).not.toContain('Blazer be');
   expect(fullVideoPrompt(product, mia, [blazer])).toContain('Match the attached product photos exactly');
   expect(fullVideoPrompt(product, mia, [blazer])).toContain('Vertical 9:16 video');
+  expect(fullVideoPrompt(product, mia, [blazer])).toContain('Length: 4 seconds.');
+  expect(fullVideoPrompt(hook, mia, [blazer])).toContain('Length: 3 seconds.'); // 2,8 giây được làm tròn tới 0,5
   // Chữ hook nằm phía trên khung hình của cảnh mở đầu: chỉ cảnh đó cần chừa trống trên đầu nhân vật.
   expect(fullVideoPrompt(hook, mia, [blazer])).toContain('top quarter of the frame empty');
   expect(fullVideoPrompt(product, mia, [blazer])).not.toContain('top quarter of the frame empty');
@@ -74,4 +76,12 @@ test('lệnh cho AI theo kiểu video và bối cảnh đã chọn', () => {
   expect(vlog).toContain('Daily vlog');
   expect(vlog).not.toContain('trend TikTok');
   expect(vlog).toContain('BỐI CẢNH: phố Hội An buổi sáng');
+  expect(vlog).toContain('Biến hình');
+  expect(vlog).not.toContain('Riêng kiểu dạo phố');
+  // Dạo phố: không có khung "trả lời một câu hỏi", không công thức phối, chỉ cảnh 1 có chữ.
+  const walk = buildScriptPrompt({ ...base, style: 'walk', setting: 'phố cổ Hội An' });
+  expect(walk).toContain('không giới thiệu, không giải thích, không quảng cáo sản phẩm');
+  expect(walk).toContain('9. Riêng kiểu dạo phố');
+  expect(walk).not.toContain('Biến hình');
+  expect(walk).not.toContain('Outfit được chốt');
 });

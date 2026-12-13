@@ -124,4 +124,7 @@ describe('dựng video', () => {
 test('chữ ASS: chuẩn hóa NFC, không để lọt lệnh định dạng', () => {
   expect(assText('Tiếng Việt'.normalize('NFD'))).toBe('Tiếng Việt'.normalize('NFC'));
   expect(assText('a{\\b1}b\nc')).toBe('a(/b1)b\\Nc');
+  // *từ* được tô vàng rồi trở lại màu trắng; dấu sao lẻ giữ nguyên.
+  expect(assText('3 góc *sống ảo* ở Hội An')).toBe('3 góc {\\c&H00E5FF&}sống ảo{\\c&HFFFFFF&} ở Hội An');
+  expect(assText('Giảm 5* nha')).toBe('Giảm 5* nha');
 });

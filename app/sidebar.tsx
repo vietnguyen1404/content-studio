@@ -1,6 +1,6 @@
 'use client';
 // Thanh bên trái: chọn kênh, các mục của kênh, cài đặt. Thêm tính năng mới = thêm một mục vào NAV.
-import { Clapperboard, Flame, Package, Plus, Sparkles, UserRound } from 'lucide-react';
+import { Clapperboard, Flame, Newspaper, Package, Plus, Sparkles, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -23,6 +23,7 @@ type Channel = { id: string; name: string };
 const NAV = [
   { href: '/hot', label: 'Sản phẩm hot', icon: Flame, match: /^\/channels\/[^/]+\/hot$/ },
   { href: '', label: 'Video', icon: Clapperboard, match: /^\/channels\/[^/]+(\/videos\/.*)?$/ },
+  { href: '/posts', label: 'Bài đăng', icon: Newspaper, match: /^\/channels\/[^/]+\/posts$/ },
   { href: '/characters', label: 'Nhân vật', icon: UserRound, match: /^\/channels\/[^/]+\/characters$/ },
   { href: '/products', label: 'Sản phẩm', icon: Package, match: /^\/channels\/[^/]+\/products$/ },
 ];

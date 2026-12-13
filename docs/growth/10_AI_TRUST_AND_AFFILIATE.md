@@ -29,7 +29,6 @@ Nghiên cứu và chính nền tảng đều chỉ cùng một hướng: ngườ
 | Fanpage | Bật nhãn "Trang do AI tạo" trong phần chỉnh sửa Trang. Phần giới thiệu ghi "Mia là nhân vật AI. Outfit và câu trả lời do team Mia chọn và viết." |
 | Mỗi video TikTok | Bật "AI-generated content" bằng tay. Không trông vào tự động gắn nhãn: chưa xác nhận file Flow còn giữ C2PA sau khi app dựng lại [T2] |
 | Mỗi Reel và ảnh Facebook | Bật nhãn AI khi đăng |
-| Caption | Câu "Video có sử dụng hình ảnh AI." app đã tự thêm. Giữ nguyên |
 | Video ghim số 1 | Video giới thiệu: Mia tự nói mình là AI (xem brief số 1 trong `07_PRODUCTION_BRIEFS.md`) |
 
 Không gắn nhãn AI cho nội dung không phải AI (ảnh sản phẩm thật do người vận hành chụp): khai sai theo chiều nào cũng là vi phạm [T2, TS1].
@@ -151,7 +150,6 @@ Khi video có link affiliate hoặc gắn giỏ:
 ## 9. Checklist trước mỗi lần đăng
 
 - [ ] Nhãn AI đã bật (TikTok: "AI-generated content"; Facebook: nhãn AI của bài).
-- [ ] Caption có câu "Video có sử dụng hình ảnh AI."
 - [ ] File gốc xuất từ app, không có watermark của nền tảng khác.
 - [ ] Facebook: tối đa 5 hashtag, caption ngắn, không link [M4, M5].
 - [ ] Không có câu xin tương tác kiểu "thả tim nếu…", "tag bạn bè", "follow để xem phần 2" khi phần 2 không tồn tại.

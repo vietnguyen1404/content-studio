@@ -22,7 +22,7 @@ import { applyScript, buildScriptPrompt, parseScript, type Script } from '@/lib/
 import { type Char, type Prod, Step } from './editor';
 
 const NONE = 'none';
-const LENGTHS = [20, 25, 30, 35];
+const LENGTHS = [12, 16, 20, 25, 30, 35]; // 12 và 16 giây: ít giây clip hơn nên tốn ít credit Flow hơn
 
 export function ScriptCard({ videoId, channel, draft, aiConnected, characters, products, assets, onChange, onTitle, getDraft }: {
   videoId: string; channel: string; draft: Draft; aiConnected: boolean; characters: Char[]; products: Prod[]; assets: Record<string, Asset>;

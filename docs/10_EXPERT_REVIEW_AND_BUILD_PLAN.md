@@ -423,7 +423,7 @@ Chủ dự án nhận xét M1 chưa đạt hướng app (thiếu kịch bản, n
 ### Đã làm
 
 - **Kịch bản:** gõ chủ đề, chọn nhân vật, sản phẩm, độ dài (20–35 giây). Gemini trả về các cảnh (mục đích, thời lượng, chữ trên màn hình, prompt ảnh, prompt chuyển động, có sản phẩm hay không), tiêu đề, caption, hashtag. Chưa có key thì copy lệnh sang chatbot rồi dán kết quả về; ô dán chịu được rào code, chữ thừa, dấu phẩy thừa.
-- **Lệnh cho AI** buộc chỉ nói "Điểm được nói" của sản phẩm, cấm "Không được nói", cấm viết rằng nhân vật đã mua hay mặc sản phẩm thật, và thêm câu "Video có sử dụng hình ảnh AI." vào caption.
+- **Lệnh cho AI** buộc chỉ nói "Điểm được nói" của sản phẩm, cấm "Không được nói", cấm viết rằng nhân vật đã mua hay mặc sản phẩm thật.
 - **Mỗi cảnh:** nút copy prompt ảnh (app tự ghép mô tả cố định của nhân vật và yêu cầu giữ đúng sản phẩm thật), ảnh tham chiếu để tải về đính kèm trong Flow, nút copy prompt chuyển động, ô thả ảnh/clip.
 - **Thả nhiều ảnh cùng lúc:** app điền lần lượt vào các cảnh còn trống theo tên tệp.
 - **Xuất video** báo rõ cảnh nào còn thiếu ảnh.

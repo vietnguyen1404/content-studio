@@ -37,6 +37,11 @@ const MIGRATIONS = [
    CREATE UNIQUE INDEX product_source ON product(project_id, source_id) WHERE source_id IS NOT NULL;`,
   // 1 = nhân vật đã được cài sẵn trong Google Flow: prompt chỉ cần gọi tên, không kèm mô tả và ảnh tham chiếu.
   `ALTER TABLE character ADD COLUMN in_flow INTEGER NOT NULL DEFAULT 0;`,
+  // Bài đăng Facebook mỗi ngày (ảnh tạo tay trong Flow theo image_prompt). hashtags là mảng JSON.
+  `CREATE TABLE post (
+     id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), topic TEXT NOT NULL,
+     caption TEXT NOT NULL, hashtags TEXT NOT NULL, image_prompt TEXT NOT NULL, created_at TEXT NOT NULL);
+   CREATE INDEX post_project ON post(project_id, created_at);`,
 ];
 
 export type Project = { id: string; name: string; platforms: string; created_at: string };
@@ -50,6 +55,7 @@ export type Asset = {
   thumb_path: string | null; width: number; height: number; duration_ms: number | null; created_at: string;
 };
 export type Video = { id: string; project_id: string; title: string; draft: string; created_at: string; updated_at: string };
+export type Post = { id: string; project_id: string; topic: string; caption: string; hashtags: string; image_prompt: string; created_at: string };
 export type RenderStatus = 'queued' | 'processing' | 'done' | 'failed' | 'canceled';
 export type Render = {
   id: string; video_id: string; status: RenderStatus; progress: number; timeline: string;
@@ -60,15 +66,11 @@ const SAMPLE = 'Mia Daily Style (kênh mẫu)';
 const MIA = 'Mia, a fictional Korean-style woman in her mid-20s. Signature look: shoulder-length smoky ash-gray hair ' +
   '(the same cool smoky gray in every image) with soft see-through bangs. Natural makeup, slim build, warm friendly smile, ' +
   'minimalist chic fashion style.';
-const g = globalThis as typeof globalThis & { __studioDb?: DatabaseSync };
+const g = globalThis as typeof globalThis & { __studioDb?: DatabaseSync; __studioMigrations?: number };
 export const now = () => new Date().toISOString();
 
-// Giữ một kết nối cho cả tiến trình; globalThis để hot reload khi dev không mở lại DB và không chạy lại bước khôi phục.
-export function db(): DatabaseSync {
-  if (g.__studioDb) return g.__studioDb;
-  mkdirSync(DATA_DIR, { recursive: true });
-  const d = new DatabaseSync(path.join(DATA_DIR, 'studio.sqlite'));
-  d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+/** Chạy các migration chưa chạy. Trả về phiên bản của DB trước khi chạy. */
+function migrate(d: DatabaseSync) {
   const { user_version } = d.prepare('PRAGMA user_version').get() as { user_version: number };
   for (let v = user_version; v < MIGRATIONS.length; v++) {
     d.exec('BEGIN');
@@ -76,6 +78,21 @@ export function db(): DatabaseSync {
     d.exec(`PRAGMA user_version = ${v + 1}`);
     d.exec('COMMIT');
   }
+  g.__studioMigrations = MIGRATIONS.length;
+  return user_version;
+}
+
+// Giữ một kết nối cho cả tiến trình; globalThis để hot reload khi dev không mở lại DB và không chạy lại bước khôi phục.
+export function db(): DatabaseSync {
+  if (g.__studioDb) {
+    // Hot reload vừa nạp thêm migration mới: chạy ngay, không bắt phải tắt mở lại app.
+    if (g.__studioMigrations !== MIGRATIONS.length) migrate(g.__studioDb);
+    return g.__studioDb;
+  }
+  mkdirSync(DATA_DIR, { recursive: true });
+  const d = new DatabaseSync(path.join(DATA_DIR, 'studio.sqlite'));
+  d.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+  const user_version = migrate(d);
   const addMia = (projectId: string) => d.prepare('INSERT INTO character (id, project_id, name, description, created_at) VALUES (?, ?, ?, ?, ?)')
     .run(crypto.randomUUID(), projectId, 'Mia', MIA, now());
   const sample = d.prepare('SELECT id FROM project WHERE name = ?').get(SAMPLE) as { id: string } | undefined;
@@ -189,5 +206,14 @@ export function createProduct(p: Omit<Product, 'id' | 'created_at'>) {
   db().prepare(`INSERT INTO product (id, project_id, name, link, price, facts, avoid, ref_ids, source_id, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, p.project_id, p.name, p.link, p.price, p.facts, p.avoid, p.ref_ids, p.source_id, now());
+  return id;
+}
+
+export const posts = (projectId: string, limit = 30) =>
+  all<Post>('SELECT * FROM post WHERE project_id = ? ORDER BY created_at DESC LIMIT ?', projectId, limit);
+export function createPost(p: Omit<Post, 'id' | 'created_at'>) {
+  const id = crypto.randomUUID();
+  db().prepare('INSERT INTO post (id, project_id, topic, caption, hashtags, image_prompt, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, p.project_id, p.topic, p.caption, p.hashtags, p.image_prompt, now());
   return id;
 }

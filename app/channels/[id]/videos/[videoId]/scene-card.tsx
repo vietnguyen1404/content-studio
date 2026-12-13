@@ -103,7 +103,7 @@ export function SceneCard({ index, scene, asset, assets, character, products, bu
           <div className="space-y-1.5">
             <Label htmlFor={`text-${scene.id}`} className="text-xs text-muted-foreground">Chữ trên màn hình</Label>
             <Textarea id={`text-${scene.id}`} rows={2} maxLength={300} value={scene.text} className="text-base"
-              placeholder="Có thể bỏ trống" onChange={(e) => onChange({ text: e.target.value })} />
+              placeholder="Có thể bỏ trống. Đặt từ trong *dấu sao* để tô vàng" onChange={(e) => onChange({ text: e.target.value })} />
           </div>
 
           {asset && (
