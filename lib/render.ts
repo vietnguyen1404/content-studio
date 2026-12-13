@@ -1,0 +1,186 @@
+// Dựng MP4 từ bản nháp. Cách làm chuyển động và chữ đã đo ở S0 (ADR-016).
+import type { ChildProcess } from 'node:child_process';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { DATA_DIR, type Asset, asset as getAsset, render as getRender, updateRender, video as getVideo } from './db';
+import { type Draft, DraftSchema, FPS, type Fit, type Motion, type Scene, totalFrames } from './draft';
+import { ffmpeg, probe, UserError } from './media';
+
+const W = 1080, H = 1920;
+const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
+const FONT_NAME = 'Be Vietnam Pro';
+
+/** Chữ người dùng gõ → dòng ASS: chuẩn hóa NFC (S0: chuỗi NFD hiện sai dấu), bỏ ký tự điều khiển của ASS. */
+export function assText(text: string) {
+  return text.normalize('NFC').trim().replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N');
+}
+/** `hook`: chữ của cảnh mở đầu, là thứ quyết định người xem dừng lại hay lướt qua. */
+function writeAss(file: string, text: string, sec: number, hook: boolean) {
+  const ts = (s: number) => `0:${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`;
+  writeFileSync(file, [
+    '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', '',
+    '[V4+ Styles]',
+    'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV',
+    hook
+      // Hook: chữ to như tiêu đề, đỉnh chữ cách mép trên 270 px (dưới thanh tab của TikTok/Reels), phía trên đầu nhân vật.
+      ? `Style: Default,${FONT_NAME},100,&H00FFFFFF,&H00000000,&H80000000,-1,1,7,0,8,90,90,270`
+      // Chú thích: đáy chữ cách mép dưới 600 px, tránh vùng caption và nút của TikTok/Reels.
+      : `Style: Default,${FONT_NAME},72,&H00FFFFFF,&H00000000,&H80000000,-1,1,5,0,2,90,90,600`, '',
+    '[Events]', 'Format: Layer, Start, End, Style, Text',
+    // Hook có mặt từ khung hình đầu tiên; chú thích vào trễ 0,2 giây để tách khỏi cảnh trước.
+    `Dialogue: 0,${ts(hook ? 0 : 0.2)},${ts(Math.max(0.3, sec - 0.2))},Default,${assText(text)}`,
+  ].join('\n'));
+}
+
+// Z = độ phóng, FX/FY = mép trái/trên của khung nhìn (tỉ lệ 0..1), P = tiến độ 0..1.
+function perspective(motion: Motion, frames: number) {
+  const P = `(in/${Math.max(1, frames - 1)})`, s = 0.08;
+  const Z = motion === 'zoom_in' ? `(1+${s}*${P})` : motion === 'zoom_out' ? `(${1 + s}-${s}*${P})` : `${1 + s}`;
+  const mid = `((1-1/${Z})/2)`, fwd = `((1-1/${Z})*${P})`, back = `((1-1/${Z})*(1-${P}))`;
+  const FX = motion === 'pan_right' ? fwd : motion === 'pan_left' ? back : mid;
+  const FY = motion === 'pan_down' ? fwd : motion === 'pan_up' ? back : mid;
+  const x0 = `W*${FX}`, x1 = `W*(${FX}+1/${Z})`, y0 = `H*${FY}`, y1 = `H*(${FY}+1/${Z})`;
+  return `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y0}':x2='${x0}':y2='${y1}':x3='${x1}':y3='${y1}'` +
+    ':sense=source:eval=frame:interpolation=cubic';
+}
+
+/** Đưa nguồn về khung w×h: lấp đầy (cắt mép) hoặc giữ trọn trên nền mờ của chính nó. */
+function fit(mode: Fit, w: number, h: number) {
+  const cover = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`;
+  return mode === 'cover' ? cover
+    : `split[bg0][fg0];[bg0]${cover},boxblur=40:2,eq=brightness=-0.08[bg];` +
+      `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
+}
+
+/** Lệnh FFmpeg dựng một cảnh thành clip H.264 1080×1920 không tiếng. Chạy với cwd = thư mục job. */
+export function sceneArgs(scene: Scene, a: { kind: string; file: string }, i: number, jobDir: string) {
+  const frames = scene.durationFrames, sec = frames / FPS;
+  const chain: string[] = [];
+  let input: string[];
+  if (a.kind === 'video') {
+    input = ['-i', a.file];
+    // Clip ngắn hơn cảnh thì giữ khung hình cuối.
+    chain.push(fit(scene.fit, W, H), 'fps=30', `tpad=stop_mode=clone:stop_duration=${sec}`);
+  } else {
+    input = ['-framerate', String(FPS), '-i', a.file];
+    // Phóng ảnh về 1350×2400 một lần, lặp khung hình, rồi mới chuyển động: nhanh hơn xử lý ảnh gốc ở mọi frame.
+    chain.push(fit(scene.fit, 1350, 2400), `loop=loop=${frames - 1}:size=1`, `setpts=N/(${FPS}*TB)`);
+    if (scene.motion !== 'none') chain.push(perspective(scene.motion, frames));
+    chain.push(`scale=${W}:${H}`);
+  }
+  if (scene.text.trim()) {
+    writeAss(path.join(jobDir, `s${i}.ass`), scene.text, sec, i === 0);
+    // Đường dẫn trong chuỗi bộ lọc phải tránh ký tự ":" và "\" (ổ đĩa Windows), nên dùng đường dẫn tương đối dạng "/".
+    const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
+    if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
+    chain.push(`ass=s${i}.ass:fontsdir=${fonts}`);
+  }
+  // Không mờ dần từ/về màn đen: khung hình đầu phải có hình ngay, và video tự lặp lại không bị khựng.
+  chain.push('format=yuv420p');
+  return [...input, '-filter_complex', `[0:v]${chain.join(',')}[v]`, '-map', '[v]', '-frames:v', String(frames),
+    '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', `s${i}.mp4`];
+}
+
+export type RenderInput = { draft: Pick<Draft, 'scenes' | 'music'>; files: Map<string, { kind: string; file: string }> };
+type Hooks = { onProgress?: (pct: number) => void; onSpawn?: (p: ChildProcess) => void };
+
+/** Dựng cả video vào `out`. Dọn `jobDir` khi xong. Ném lỗi nếu đầu ra không đạt kiểm tra ffprobe. */
+export async function renderTimeline({ draft, files }: RenderInput, out: string, jobDir: string, hooks: Hooks = {}) {
+  const { scenes, music } = draft;
+  if (!scenes.length) throw new UserError('Video chưa có cảnh nào.');
+  mkdirSync(jobDir, { recursive: true });
+  mkdirSync(path.dirname(out), { recursive: true });
+  const opts = { cwd: jobDir, onSpawn: hooks.onSpawn };
+  try {
+    for (const [i, s] of scenes.entries()) {
+      await ffmpeg(sceneArgs(s, files.get(s.assetId!)!, i, jobDir), opts);
+      hooks.onProgress?.(Math.round(((i + 1) / (scenes.length + 1)) * 100));
+    }
+    writeFileSync(path.join(jobDir, 'list.txt'), scenes.map((_, i) => `file 's${i}.mp4'`).join('\n'));
+    const sec = totalFrames(scenes) / FPS;
+    const concat = ['-f', 'concat', '-safe', '0', '-i', 'list.txt'];
+    const tail = ['-movflags', '+faststart', out];
+    if (!music) {
+      await ffmpeg([...concat, '-c', 'copy', ...tail], opts);
+    } else {
+      // Nhạc ngắn hơn video thì lặp lại; chuẩn hóa độ lớn rồi mới chỉnh âm lượng theo ý người dùng.
+      const a = `[1:a]atrim=0:${sec},asetpts=N/SR/TB,loudnorm=I=-16:TP=-1.5:LRA=11,volume=${music.volume},` +
+        `afade=t=in:d=0.5,afade=t=out:st=${Math.max(0, sec - 1.5)}:d=1.5[a]`;
+      await ffmpeg([...concat, '-stream_loop', '-1', '-i', files.get(music.assetId)!.file, '-filter_complex', a,
+        '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', String(sec), ...tail], opts);
+    }
+    const info = await probe(out);
+    const v = info.streams.find((s) => s.codec_type === 'video');
+    const au = info.streams.find((s) => s.codec_type === 'audio');
+    const ok = v?.codec_name === 'h264' && v.width === W && v.height === H && v.r_frame_rate === '30/1' &&
+      Math.abs(Number(info.format.duration) - sec) < 0.15 && (music ? au?.codec_name === 'aac' : !au);
+    if (!ok) throw new Error(`Video xuất ra không đạt kiểm tra: ${JSON.stringify({ v, au, d: info.format.duration })}`);
+    hooks.onProgress?.(100);
+  } catch (e) {
+    rmSync(out, { force: true });
+    throw e;
+  } finally {
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+}
+
+// ---- Hàng đợi: mỗi lần dựng một video, chạy trong tiến trình server. ----
+// FFmpeg là tiến trình con nên không chặn giao diện; cần worker riêng thì tách ra sau.
+type Queue = { chain: Promise<void>; current: { id: string; child?: ChildProcess; canceled: boolean } | null };
+const g = globalThis as typeof globalThis & { __studioQueue?: Queue };
+const q = (g.__studioQueue ??= { chain: Promise.resolve(), current: null });
+
+export function enqueueRender(id: string) {
+  q.chain = q.chain.then(() => runRender(id));
+}
+
+export function cancelRender(id: string) {
+  const r = getRender(id);
+  if (r?.status === 'queued') updateRender(id, { status: 'canceled' });
+  if (q.current?.id === id) {
+    q.current.canceled = true;
+    q.current.child?.kill('SIGKILL');
+  }
+}
+
+/** Kiểm tra tệp của bản nháp: phải thuộc đúng kênh và đúng loại. Trả về lời nhắn lỗi nếu có. */
+export function resolveFiles(draft: Draft, projectId: string): { files: RenderInput['files'] } | { error: string } {
+  const files: RenderInput['files'] = new Map();
+  const empty = draft.scenes.flatMap((s, i) => (s.assetId ? [] : [i + 1]));
+  if (empty.length) return { error: `Cảnh ${empty.join(', ')} chưa có clip. Hãy tạo ở Google Flow rồi thả vào.` };
+  const need: [string, string[]][] = draft.scenes.map((s) => [s.assetId!, ['image', 'video']]);
+  if (draft.music) need.push([draft.music.assetId, ['audio']]);
+  for (const [id, kinds] of need) {
+    const a: Asset | undefined = getAsset(id);
+    if (!a || a.project_id !== projectId || !kinds.includes(a.kind))
+      return { error: 'Có tệp trong video không còn dùng được. Hãy xóa cảnh đó rồi thêm lại.' };
+    files.set(id, { kind: a.kind, file: path.join(DATA_DIR, a.path) });
+  }
+  return { files };
+}
+
+async function runRender(id: string) {
+  const r = getRender(id);
+  if (r?.status !== 'queued') return;
+  const job = (q.current = { id, canceled: false } as NonNullable<Queue['current']>);
+  updateRender(id, { status: 'processing', progress: 0 });
+  const rel = `renders/${r.video_id}/${id}.mp4`;
+  try {
+    const draft = DraftSchema.parse(JSON.parse(r.timeline));
+    const res = resolveFiles(draft, getVideo(r.video_id)!.project_id);
+    if ('error' in res) throw new UserError(res.error);
+    await renderTimeline({ draft, files: res.files }, path.join(DATA_DIR, rel), path.join(DATA_DIR, 'tmp', id), {
+      onProgress: (progress) => updateRender(id, { progress }),
+      onSpawn: (child) => (job.child = child),
+    });
+    updateRender(id, { status: 'done', progress: 100, output_path: rel });
+  } catch (e) {
+    if (job.canceled) updateRender(id, { status: 'canceled' });
+    else updateRender(id, {
+      status: 'failed',
+      error: e instanceof UserError ? e.message : `Xuất video bị lỗi. Chi tiết kỹ thuật: ${(e as Error).message.slice(0, 1500)}`,
+    });
+  } finally {
+    q.current = null;
+  }
+}
