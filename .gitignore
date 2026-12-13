@@ -1,0 +1,8 @@
+node_modules/
+.next/
+data/
+spike/s0/out/
+.env*
+!.env.example
+next-env.d.ts
+*.tsbuildinfo
