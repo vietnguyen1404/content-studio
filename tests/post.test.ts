@@ -23,6 +23,7 @@ test('caption để dán: thêm câu công khai AI và dấu # đúng một lầ
 test('prompt ảnh: kèm mô tả nhân vật, hoặc chỉ gọi tên khi đã cài trong Flow', () => {
   expect(fullImagePrompt('The woman sits', mia)).toContain('a fictional woman in her mid-20s');
   expect(fullImagePrompt('The woman sits', { ...mia, inFlow: true })).not.toContain('mid-20s');
+  expect(fullImagePrompt('The woman sits', mia)).toContain('wearing the outfit');
 });
 
 test('lệnh cho AI có ngày, từ khóa hot và chủ đề cũ cần tránh', () => {
@@ -30,4 +31,6 @@ test('lệnh cho AI có ngày, từ khóa hot và chủ đề cũ cần tránh',
   expect(p).toContain('13/12/2026');
   expect(p).toContain('áo dài tết');
   expect(p).toContain('KHÔNG LẶP LẠI: Đầy tủ không có gì mặc');
+  expect(p).toContain('KHÔNG đặt câu hỏi');
+  expect(p).toContain('ĐANG MẶC');
 });

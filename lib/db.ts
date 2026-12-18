@@ -217,3 +217,4 @@ export function createPost(p: Omit<Post, 'id' | 'created_at'>) {
     .run(id, p.project_id, p.topic, p.caption, p.hashtags, p.image_prompt, now());
   return id;
 }
+export const deletePost = (id: string) => db().prepare('DELETE FROM post WHERE id = ?').run(id).changes > 0;

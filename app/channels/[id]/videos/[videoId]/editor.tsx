@@ -81,7 +81,8 @@ export function Editor(props: Props) {
         const idx = target ? d.scenes.findIndex((s) => s.id === target) : d.scenes.findIndex((s) => !s.assetId);
         target = undefined;
         if (idx < 0) patchDraft({ scenes: [...d.scenes, newScene(info, d.scenes.length, imageSec)] });
-        else patchDraft({ scenes: d.scenes.map((s, j) => (j === idx ? { ...s, assetId: a.id, ...mediaDefaults(info, j) } : s)) });
+        // Kiểu "looks" cắt cảnh đều theo nhịp: giữ độ dài của kịch bản (1,5 và 3 giây), chỉ lấy phần đầu của clip 4 giây.
+        else patchDraft({ scenes: d.scenes.map((s, j) => (j === idx ? { ...s, assetId: a.id, ...mediaDefaults(info, j), ...(d.style === 'looks' && { durationFrames: s.durationFrames }) } : s)) });
       } catch (e) {
         toast.error((e as Error).message);
       }
@@ -145,7 +146,7 @@ export function Editor(props: Props) {
               <ol className="space-y-4">
                 {draft.scenes.map((s, i) => (
                   <SceneCard key={s.id} index={i} scene={s} asset={s.assetId ? assets[s.assetId] : undefined} assets={assets}
-                    character={character} products={chosen} busy={!!upload}
+                    character={character} products={chosen} style={draft.style} busy={!!upload}
                     onChange={(p) => patchDraft({ scenes: latest.current.draft.scenes.map((x) => (x.id === s.id ? { ...x, ...p } : x)) })}
                     onRemove={() => patchDraft({ scenes: latest.current.draft.scenes.filter((x) => x.id !== s.id) })}
                     onFiles={(f) => addFiles(f, s.id)} />

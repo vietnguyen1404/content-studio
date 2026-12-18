@@ -1,10 +1,14 @@
 'use client';
-import { Copy, Loader2, Newspaper } from 'lucide-react';
+import { Copy, Loader2, Newspaper, Trash2 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import { api, copy } from '@/app/client';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
+  AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 
@@ -23,6 +27,15 @@ export function Posts({ projectId, items }: { projectId: string; items: Item[] }
       toast.error((e as Error).message);
     } finally {
       setBusy(false);
+    }
+  }
+  async function remove(p: Item) {
+    try {
+      await api(`/api/posts/${p.id}`, 'DELETE');
+      toast.success(`Đã xóa “${p.topic}”`);
+      router.refresh();
+    } catch (e) {
+      toast.error((e as Error).message);
     }
   }
   return (
@@ -53,6 +66,21 @@ export function Posts({ projectId, items }: { projectId: string; items: Item[] }
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" onClick={() => copy(p.text, 'caption và hashtag')}><Copy /> Copy caption</Button>
                 <Button size="sm" variant="outline" onClick={() => copy(p.imagePrompt, 'prompt ảnh')}><Copy /> Copy prompt ảnh</Button>
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button size="sm" variant="ghost" className="ml-auto" aria-label={`Xóa bài ${p.topic}`}><Trash2 /> Xóa</Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Xóa bài “{p.topic}”?</AlertDialogTitle>
+                      <AlertDialogDescription>Caption và prompt ảnh của bài này sẽ bị xóa, không lấy lại được.</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Hủy</AlertDialogCancel>
+                      <AlertDialogAction variant="destructive" onClick={() => remove(p)}>Xóa</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             </Card>
           </li>

@@ -25,3 +25,14 @@ test('xóa video: xóa cả các lần xuất và file MP4, giữ video khác', 
   expect(existsSync(path.join(db.DATA_DIR, 'renders', gone))).toBe(false);
   expect(db.video(keep)?.title).toBe('giữ lại');
 });
+
+test('xóa bài đăng: chỉ xóa đúng bài, id không có thì báo false', () => {
+  const p = db.projects()[0].id;
+  const base = { project_id: p, caption: 'c', hashtags: '[]', image_prompt: 'i' };
+  const keep = db.createPost({ ...base, topic: 'giữ' });
+  const gone = db.createPost({ ...base, topic: 'xóa' });
+
+  expect(db.deletePost(gone)).toBe(true);
+  expect(db.deletePost(gone)).toBe(false);
+  expect(db.posts(p).map((x) => x.id)).toEqual([keep]);
+});

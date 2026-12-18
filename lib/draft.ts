@@ -25,9 +25,9 @@ export const FIT_LABELS: Record<Fit, string> = {
 };
 
 const uuid = z.uuid();
-export const STYLES = ['dance', 'vlog', 'walk'] as const;
+export const STYLES = ['dance', 'vlog', 'walk', 'looks'] as const;
 export type Style = (typeof STYLES)[number];
-export const STYLE_LABELS: Record<Style, string> = { dance: 'Nhảy theo trend TikTok', vlog: 'Daily vlog', walk: 'Dạo phố khoe outfit' };
+export const STYLE_LABELS: Record<Style, string> = { dance: 'Nhảy theo trend TikTok', vlog: 'Daily vlog', walk: 'Dạo phố khoe outfit', looks: 'Một món, nhiều cách phối' };
 export const PURPOSES = ['hook', 'content', 'product', 'cta'] as const;
 export const PURPOSE_LABELS: Record<(typeof PURPOSES)[number], string> = {
   hook: 'Mở đầu', content: 'Nội dung', product: 'Sản phẩm', cta: 'Kết',

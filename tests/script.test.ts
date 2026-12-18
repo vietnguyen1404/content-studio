@@ -78,10 +78,35 @@ test('lệnh cho AI theo kiểu video và bối cảnh đã chọn', () => {
   expect(vlog).toContain('BỐI CẢNH: phố Hội An buổi sáng');
   expect(vlog).toContain('Biến hình');
   expect(vlog).not.toContain('Riêng kiểu dạo phố');
-  // Dạo phố: không có khung "trả lời một câu hỏi", không công thức phối, chỉ cảnh 1 có chữ.
+  // Dạo phố: nói với người xem nữ, mỗi cảnh giữa một mẹo, không khoe ngoại hình nhân vật.
   const walk = buildScriptPrompt({ ...base, style: 'walk', setting: 'phố cổ Hội An' });
-  expect(walk).toContain('không giới thiệu, không giải thích, không quảng cáo sản phẩm');
-  expect(walk).toContain('9. Riêng kiểu dạo phố');
+  expect(walk).toContain('phụ nữ 25–34');
+  expect(walk).toContain('9. Riêng kiểu dạo phố: mỗi cảnh giữa có onScreenText là một mẹo');
+  expect(walk).not.toContain('nhìn thẳng vào ống kính');
   expect(walk).not.toContain('Biến hình');
   expect(walk).not.toContain('Outfit được chốt');
+});
+
+test('kiểu một món nhiều cách phối: hook 1,5 giây, mỗi look 3 giây, máy và chỗ đứng cố định', () => {
+  const base = { topic: 'cardigan đỏ mặc Tết', channel: 'Mia', products: [], style: 'looks' as const, setting: '' };
+  const p = buildScriptPrompt({ ...base, seconds: 12 });
+  expect(p).toContain('ĐỘ DÀI: khoảng 13.5 giây'); // 1,5 + 4 look × 3
+  expect(p).toContain('Chia đúng 5 cảnh');
+  expect(p).toContain('Cấm câu chỉ hỏi về món đồ mà không có dịp'); // hook phải gắn với một dịp hoặc tình huống
+  expect(p).toContain('BỐI CẢNH: góc phòng có tường trơn');
+  expect(p).toContain('video nhảy đổi đồ, không phải video giới thiệu quần áo');
+  expect(p).not.toContain('chỉnh cổ tay áo'); // động tác kiểu review đã bỏ
+  // Luật của các kiểu khác trái với định dạng này phải vắng mặt.
+  for (const s of ['CHỈ được là 4, 6 hoặc 8', 'khác cỡ cảnh', 'không phải phòng trống', 'công thức phối', 'Outfit được chốt', 'Biến hình', 'Riêng kiểu dạo phố'])
+    expect(p).not.toContain(s);
+  expect(buildScriptPrompt({ ...base, seconds: 35 })).toContain('Chia đúng 7 cảnh'); // tối đa 6 look
+  expect(buildScriptPrompt({ ...base, seconds: 12, setting: 'studio tường xám' })).toContain('BỐI CẢNH: studio tường xám');
+  // Prompt cho Flow: mọi cảnh cùng khung hình, người nhún nhảy tại chỗ.
+  const [, look] = applyScript(EMPTY_DRAFT, script).scenes;
+  const f = fullVideoPrompt(look, mia, [blazer], 'looks');
+  expect(f).toContain('dances lightly on the spot');
+  expect(f).toContain('feet stay on the same spot');
+  expect(f).toContain('top quarter of the frame empty');
+  expect(f).not.toContain('no standing still');
+  expect(fullVideoPrompt(look, mia, [blazer])).toContain('no standing still'); // các kiểu khác không đổi
 });

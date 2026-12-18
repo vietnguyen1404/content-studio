@@ -13,13 +13,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Asset } from '@/lib/db';
-import { FIT_LABELS, FITS, FPS, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type Scene } from '@/lib/draft';
+import { FIT_LABELS, FITS, FPS, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type Scene, type Style } from '@/lib/draft';
 import { fullVideoPrompt } from '@/lib/script';
 import { cn } from '@/lib/utils';
 import type { Char, Prod } from './editor';
 
-export function SceneCard({ index, scene, asset, assets, character, products, busy, onChange, onRemove, onFiles }: {
-  index: number; scene: Scene; asset?: Asset; assets: Record<string, Asset>; character?: Char; products: Prod[]; busy: boolean;
+export function SceneCard({ index, scene, asset, assets, character, products, style, busy, onChange, onRemove, onFiles }: {
+  index: number; scene: Scene; asset?: Asset; assets: Record<string, Asset>; character?: Char; products: Prod[]; style: Style; busy: boolean;
   onChange: (p: Partial<Scene>) => void; onRemove: () => void; onFiles: (f: File[]) => void;
 }) {
   const [over, setOver] = useState(false);
@@ -149,7 +149,7 @@ export function SceneCard({ index, scene, asset, assets, character, products, bu
                   'Tạo xong, tải clip về rồi thả vào ô bên trái.',
                 ].filter(Boolean).join(' ')}
                   value={scene.videoPrompt} onChange={(v) => onChange({ videoPrompt: v })}
-                  onCopy={() => copy(fullVideoPrompt(scene, character, products), 'prompt video')} />
+                  onCopy={() => copy(fullVideoPrompt(scene, character, products, style), 'prompt video')} />
               </div>
             </details>
           )}
