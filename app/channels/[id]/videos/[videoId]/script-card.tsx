@@ -3,7 +3,7 @@ import { Copy, ExternalLink, Loader2, MessageSquareText, Sparkles } from 'lucide
 import Link from 'next/link';
 import { useState } from 'react';
 import { toast } from 'sonner';
-import { api, copy, mediaUrl } from '@/app/client';
+import { api, copy } from '@/app/client';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
@@ -11,37 +11,39 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Checkbox } from '@/components/ui/checkbox';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import type { Asset } from '@/lib/db';
-import { type Draft, STYLE_LABELS, STYLES, type Style } from '@/lib/draft';
-import { applyScript, buildScriptPrompt, parseScript, type Script } from '@/lib/script';
+import { type Draft, isFixedTiming, STYLE_LABELS, STYLES, type Style } from '@/lib/draft';
+import { applyScript, buildScriptPrompt, lookCountFor, parseScript, type Script } from '@/lib/script';
 import { type Char, type Prod, Step } from './editor';
+import { ProductPicker } from './product-picker';
 
 const NONE = 'none';
-const LENGTHS = [12, 16, 20, 25, 30, 35]; // 12 và 16 giây: ít giây clip hơn nên tốn ít credit Flow hơn
+const LENGTHS = [12, 16, 20, 25, 30, 35]; // 12 và 16 giây: nhịp nhanh kiểu viral và tốn ít credit Flow hơn
 
-export function ScriptCard({ videoId, channel, draft, aiConnected, characters, products, assets, onChange, onTitle, getDraft }: {
-  videoId: string; channel: string; draft: Draft; aiConnected: boolean; characters: Char[]; products: Prod[]; assets: Record<string, Asset>;
+export function ScriptCard({ projectId, videoId, channel, draft, aiConnected, characters, products, assets, onChange, onTitle, getDraft }: {
+  projectId: string; videoId: string; channel: string; draft: Draft; aiConnected: boolean; characters: Char[]; products: Prod[]; assets: Record<string, Asset>;
   onChange: (p: Partial<Draft>) => void; onTitle: (t: string) => void; getDraft: () => Draft;
 }) {
-  const [seconds, setSeconds] = useState(30);
+  const [seconds, setSeconds] = useState(() => (draft.style === 'looks' ? 10 : draft.style === 'showcase' ? 12 : 30));
   const [writing, setWriting] = useState(false);
   const [confirm, setConfirm] = useState<null | (() => void)>(null);
   const [pasted, setPasted] = useState('');
   const characterId = draft.characterId ?? characters[0]?.id ?? null; // mặc định nhân vật đầu tiên của kênh
   const character = characters.find((c) => c.id === characterId);
-  const chosen = products.filter((p) => draft.productIds.includes(p.id));
+  const byId = new Map(products.map((p) => [p.id, p]));
+  const chosen = draft.productIds.map((id) => byId.get(id)).filter((p): p is Prod => !!p);
   const ready = draft.topic.trim().length >= 3;
+  const brand = chosen[0]?.brand;
 
   function apply(s: Script) {
     const go = () => {
-      onChange({ ...applyScript(getDraft(), s), characterId });
+      onChange({ ...applyScript(getDraft(), s, { brand }), characterId });
       onTitle(s.title);
-      toast.success(`Đã có kịch bản ${s.scenes.length} cảnh. Giờ tạo clip cho từng cảnh ở Google Flow.`);
+      toast.success(`Đã có kịch bản ${s.scenes.length} cảnh và lớp chữ tự động.`);
     };
     if (getDraft().scenes.length) setConfirm(() => go);
     else go();
@@ -84,7 +86,13 @@ export function ScriptCard({ videoId, channel, draft, aiConnected, characters, p
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
             <Label>Kiểu video</Label>
-            <Select value={draft.style} onValueChange={(v) => onChange({ style: v as Style })}>
+            <Select value={draft.style} onValueChange={(v) => {
+              const next = v as Style;
+              onChange({ style: next });
+              if (next === 'looks') setSeconds(10);
+              else if (next === 'showcase') setSeconds(12);
+              else if (!isFixedTiming(next) && !LENGTHS.includes(seconds)) setSeconds(30);
+            }}>
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>{STYLES.map((s) => <SelectItem key={s} value={s}>{STYLE_LABELS[s]}</SelectItem>)}</SelectContent>
             </Select>
@@ -108,47 +116,30 @@ export function ScriptCard({ videoId, channel, draft, aiConnected, characters, p
           </div>
           <div className="space-y-2">
             <Label>Độ dài</Label>
-            <Select value={String(seconds)} onValueChange={(v) => setSeconds(Number(v))}>
-              <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                {LENGTHS.map((s) => <SelectItem key={s} value={String(s)}>Khoảng {s} giây</SelectItem>)}
-              </SelectContent>
-            </Select>
+            {draft.style === 'showcase' ? (
+              <div className="flex h-9 items-center rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground">
+                Cố định 4 cảnh · khoảng 12 giây
+              </div>
+            ) : draft.style === 'looks' ? (
+              <div className="flex h-9 items-center rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground">
+                Cố định {lookCountFor(10)} outfit (4 cảnh Flow) · khoảng 10,6 giây
+              </div>
+            ) : (
+              <Select value={String(seconds)} onValueChange={(v) => setSeconds(Number(v))}>
+                <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {LENGTHS.map((s) => (
+                    <SelectItem key={s} value={String(s)}>
+                      Khoảng {s} giây
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
           </div>
         </div>
-        <fieldset className="space-y-2">
-          <legend className="text-sm font-medium">Sản phẩm trong video</legend>
-          {products.length === 0 ? (
-            <p className="text-sm text-muted-foreground">Chưa có sản phẩm. Thêm ở thẻ <b>Sản phẩm</b> của kênh để AI nói đúng thông tin.</p>
-          ) : (
-            <div className="grid gap-2 sm:grid-cols-2">
-              {products.map((p) => {
-                const thumb = p.refIds.map((id) => assets[id]?.thumb_path).find(Boolean);
-                return (
-                  <div key={p.id} className="flex items-center gap-2 rounded-lg border p-2 has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent">
-                    <Label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 font-normal">
-                      <Checkbox checked={draft.productIds.includes(p.id)}
-                        onCheckedChange={(c) => onChange({ productIds: c ? [...draft.productIds, p.id] : draft.productIds.filter((x) => x !== p.id) })} />
-                      <span className="size-14 shrink-0 overflow-hidden rounded-md border bg-muted">
-                        {/* eslint-disable-next-line @next/next/no-img-element -- ảnh nhỏ phục vụ từ máy */}
-                        {thumb && <img src={mediaUrl(thumb)} alt="" className="h-full w-full object-cover" />}
-                      </span>
-                      <span className="min-w-0 space-y-0.5">
-                        <span className="line-clamp-2 text-sm" title={p.name}>{p.name}</span>
-                        {p.price && <span className="block truncate text-xs text-muted-foreground">{p.price}</span>}
-                      </span>
-                    </Label>
-                    {p.link && (
-                      <Button asChild variant="ghost" size="icon-sm" aria-label={`Mở trang sản phẩm ${p.name}`}>
-                        <a href={p.link} target="_blank" rel="noreferrer"><ExternalLink /></a>
-                      </Button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </fieldset>
+        <ProductPicker projectId={projectId} products={products} selectedIds={draft.productIds} assets={assets}
+          onChange={(productIds) => onChange({ productIds })} />
 
         {aiConnected ? (
           <Button size="lg" className="h-11 w-full text-base" disabled={!ready || writing} onClick={write}>

@@ -50,7 +50,7 @@ export async function POST(req: Request) {
       else warnings.push(`${aff.error} Đang dùng link gốc; bấm "Làm video" lại sau khi được duyệt để tạo link.`);
     }
     const draft = DraftSchema.parse({
-      scenes: [], music: null, topic: `Khoe outfit: ${product.name}`,
+      scenes: [], music: null, topic: product.name,
       characterId: characters(projectId)[0]?.id ?? null, productIds: [product.id],
     });
     return Response.json({ videoId: createVideo(projectId, product.name.slice(0, 60), draft), warnings });

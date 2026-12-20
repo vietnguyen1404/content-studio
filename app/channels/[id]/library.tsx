@@ -1,9 +1,9 @@
 'use client';
-import { ImagePlus, Plus, Trash2, X } from 'lucide-react';
+import { Copy, ImagePlus, Plus, Trash2, X } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { api, mediaUrl, uploadFile } from '@/app/client';
+import { api, copy, mediaUrl, uploadFile } from '@/app/client';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter,
   AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
@@ -14,6 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { homePhotoPrompt, masterPhotoPrompt } from '@/lib/script';
 import { cn } from '@/lib/utils';
 
 type Field = { key: string; label: string; hint?: string; multiline?: boolean; placeholder?: string };
@@ -41,8 +42,14 @@ export const PRODUCT: LibConfig = {
   refsHint: 'Ảnh chụp sản phẩm thật (từ shop hoặc tự chụp). Đính kèm khi tạo ảnh ở Flow để AI giữ đúng màu, họa tiết, kiểu dáng.',
   fields: [
     { key: 'name', label: 'Tên sản phẩm' },
+    { key: 'brand', label: 'Tên brand / shop', placeholder: 'Ví dụ: SHIRI HOUSE', hint: 'Hiện ở nhãn cạnh hông cho kiểu Showcase 1 set/brand.' },
     { key: 'link', label: 'Link affiliate', placeholder: 'https://…' },
     { key: 'price', label: 'Giá', placeholder: 'Ví dụ: 459.000đ (kiểm tra ngày 11/12)' },
+    {
+      key: 'visual_spec', label: 'Mô tả hình ảnh gốc (tiếng Anh)', multiline: true,
+      hint: 'Màu chuẩn, chất vải, dáng cổ, số cúc, chiều dài, mặt sau (nếu có)… giúp AI ghép đồ và tạo clip giữ đúng hàng thật.',
+      placeholder: 'Ví dụ: deep burgundy fine-knit cardigan, V-neck, 5 matching small buttons, hip length, ribbed cuffs',
+    },
     { key: 'facts', label: 'Điểm được nói', multiline: true, hint: 'Mỗi dòng một ý, chỉ ghi điều bạn đã kiểm chứng. AI chỉ được nói những điều này.', placeholder: 'Màu be, dáng suông\nCó 2 túi trước' },
     { key: 'avoid', label: 'Không được nói', multiline: true, hint: 'Mỗi dòng một ý. Ví dụ: không nói "chống nhăn", không hứa giảm giá.' },
   ],
@@ -86,6 +93,8 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
   const [values, setValues] = useState(() => Object.fromEntries(config.fields.map((f) => [f.key, String(item[f.key] ?? '')])));
   const [refIds, setRefIds] = useState(item.refIds);
   const [inFlow, setInFlow] = useState(item.in_flow === 1);
+  const [masterId, setMasterId] = useState<string | null>((item.master_id as string | null) ?? null);
+  const [homeId, setHomeId] = useState<string | null>((item.home_id as string | null) ?? null);
   const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [uploading, setUploading] = useState(false);
   const pending = useRef<Record<string, unknown>>({});
@@ -124,6 +133,22 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
       }
     }
     setUploading(false);
+  }
+  async function setSinglePhoto(field: 'masterId' | 'homeId', file?: File) {
+    if (!file) return;
+    setUploading(true);
+    try {
+      const a = await uploadFile(projectId, file);
+      if (a.kind !== 'image') throw new Error(`"${file.name}" không phải ảnh.`);
+      onUploaded(a);
+      if (field === 'masterId') setMasterId(a.id);
+      else setHomeId(a.id);
+      save({ [field]: a.id });
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setUploading(false);
+    }
   }
 
   return (
@@ -208,7 +233,81 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
             </label>
           </div>
         </div>}
+        {config.table === 'character' && (
+          <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
+            <div className="space-y-0.5">
+              <p className="text-sm font-medium">Ảnh nền & dáng dùng lại (tạo 1 lần trong Google Flow)</p>
+              <p className="text-xs text-muted-foreground">
+                Cùng một góc phòng và góc máy cho mọi video đổi đồ / showcase. Copy prompt, tạo một lần ở Flow rồi tải lên đây để tái sử dụng.
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <ReusablePhotoSlot
+                label="Ảnh master (nền ghép đồ)"
+                hint="Đứng thẳng, đồ trơn trong phòng quay. Làm Image 1 khi ghép đồ thật."
+                asset={masterId ? thumbs[masterId] : undefined}
+                uploading={uploading}
+                onCopyPrompt={() => copy(masterPhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh master')}
+                onPick={(f) => setSinglePhoto('masterId', f)}
+                onClear={() => { setMasterId(null); save({ masterId: null }); }}
+              />
+              <ReusablePhotoSlot
+                label="Ảnh ở nhà (cảnh mở đầu)"
+                hint="Đồ ngủ, kính cận, lô tóc, cùng góc phòng. Dùng lại cho mọi cảnh hook."
+                asset={homeId ? thumbs[homeId] : undefined}
+                uploading={uploading}
+                onCopyPrompt={() => copy(homePhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh ở nhà')}
+                onPick={(f) => setSinglePhoto('homeId', f)}
+                onClear={() => { setHomeId(null); save({ homeId: null }); }}
+              />
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
+  );
+}
+
+function ReusablePhotoSlot({ label, hint, asset, uploading, onCopyPrompt, onPick, onClear }: {
+  label: string; hint: string; asset?: Thumb; uploading: boolean;
+  onCopyPrompt: () => void; onPick: (f?: File) => void; onClear: () => void;
+}) {
+  return (
+    <div className="flex gap-3 rounded-lg border bg-background p-2.5">
+      {asset ? (
+        <div className="group relative aspect-[9/16] w-16 shrink-0 overflow-hidden rounded-md border bg-muted">
+          {asset.thumb_path && (
+            // eslint-disable-next-line @next/next/no-img-element -- ảnh nhỏ phục vụ từ máy
+            <img src={mediaUrl(asset.thumb_path)} alt={asset.file_name} className="h-full w-full object-cover" />
+          )}
+          <button type="button" aria-label={`Bỏ ${label}`} onClick={onClear}
+            className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100">
+            <X className="size-3" />
+          </button>
+        </div>
+      ) : (
+        <label className={cn('flex aspect-[9/16] w-16 shrink-0 cursor-pointer flex-col items-center justify-center gap-1 rounded-md border-2 border-dashed text-center text-[11px] text-muted-foreground hover:border-primary hover:text-primary',
+          uploading && 'pointer-events-none opacity-60')}>
+          <ImagePlus className="size-4" />
+          <span>Tải ảnh</span>
+          <input type="file" accept="image/*" className="sr-only" onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
+        </label>
+      )}
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <p className="text-xs font-medium">{label}</p>
+        <p className="text-[11px] leading-snug text-muted-foreground">{hint}</p>
+        <div className="flex flex-wrap gap-1.5">
+          <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" onClick={onCopyPrompt}>
+            <Copy className="size-3" /> Copy prompt
+          </Button>
+          {asset && (
+            <label className="inline-flex h-7 cursor-pointer items-center rounded-md border px-2 text-xs hover:bg-accent">
+              Đổi
+              <input type="file" accept="image/*" className="sr-only" onChange={(e) => { onPick(e.target.files?.[0]); e.target.value = ''; }} />
+            </label>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }

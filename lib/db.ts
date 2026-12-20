@@ -42,13 +42,28 @@ const MIGRATIONS = [
      id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), topic TEXT NOT NULL,
      caption TEXT NOT NULL, hashtags TEXT NOT NULL, image_prompt TEXT NOT NULL, created_at TEXT NOT NULL);
    CREATE INDEX post_project ON post(project_id, created_at);`,
+  // Mô tả hình ảnh sản phẩm bằng tiếng Anh (giữ đúng hàng thật khi ghép đồ) và tên brand (nhãn cạnh hông kiểu showcase).
+  // Ảnh dùng lại của nhân vật, tạo một lần trong Flow: master đứng trong phòng quay (nền để ghép đồ) và ảnh "ở nhà" cho cảnh hook.
+  `ALTER TABLE product ADD COLUMN visual_spec TEXT NOT NULL DEFAULT '';
+   ALTER TABLE product ADD COLUMN brand TEXT NOT NULL DEFAULT '';
+   ALTER TABLE character ADD COLUMN master_id TEXT;
+   ALTER TABLE character ADD COLUMN home_id TEXT;`,
+  // Cache kết quả tìm ảnh Pinterest / sản phẩm theo từ khóa để nhiều cảnh trong cùng video dùng chung, tiết kiệm lượt API miễn phí.
+  `CREATE TABLE outfit_search_cache (
+     cache_key TEXT PRIMARY KEY,
+     items TEXT NOT NULL,
+     created_at TEXT NOT NULL
+   );`,
 ];
 
 export type Project = { id: string; name: string; platforms: string; created_at: string };
-export type Character = { id: string; project_id: string; name: string; description: string; ref_ids: string; in_flow: number; created_at: string };
+export type Character = {
+  id: string; project_id: string; name: string; description: string; ref_ids: string; in_flow: number;
+  master_id: string | null; home_id: string | null; created_at: string;
+};
 export type Product = {
   id: string; project_id: string; name: string; link: string; price: string; facts: string; avoid: string; ref_ids: string;
-  source_id: string | null; created_at: string;
+  visual_spec: string; brand: string; source_id: string | null; created_at: string;
 };
 export type Asset = {
   id: string; project_id: string; kind: 'image' | 'video' | 'audio'; file_name: string; path: string;
@@ -180,11 +195,26 @@ export function updateRender(id: string, f: Partial<Pick<Render, 'status' | 'pro
 // ---- Thư viện: nhân vật và sản phẩm. Ảnh tham chiếu là asset của kênh, lưu danh sách id dạng JSON. ----
 type LibTable = 'character' | 'product';
 const LIB_FIELDS: Record<LibTable, string[]> = {
-  character: ['name', 'description', 'ref_ids', 'in_flow'],
-  product: ['name', 'link', 'price', 'facts', 'avoid', 'ref_ids'],
+  character: ['name', 'description', 'ref_ids', 'in_flow', 'master_id', 'home_id'],
+  product: ['name', 'link', 'price', 'facts', 'avoid', 'ref_ids', 'visual_spec', 'brand'],
 };
 export const characters = (projectId: string) => all<Character>('SELECT * FROM character WHERE project_id = ? ORDER BY created_at', projectId);
 export const products = (projectId: string) => all<Product>('SELECT * FROM product WHERE project_id = ? ORDER BY created_at', projectId);
+/** Đếm số video khác trong kênh đang gắn từng sản phẩm, để mặc định ẩn sản phẩm đã làm trước đó khi chọn cho video mới. */
+export function productUsage(projectId: string, excludeVideoId?: string): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const v of videos(projectId)) {
+    if (v.id === excludeVideoId) continue;
+    try {
+      const d = JSON.parse(v.draft) as { productIds?: unknown };
+      if (!Array.isArray(d.productIds)) continue;
+      for (const pid of new Set(d.productIds)) {
+        if (typeof pid === 'string') counts[pid] = (counts[pid] ?? 0) + 1;
+      }
+    } catch { /* bỏ qua bản nháp lỗi nếu có */ }
+  }
+  return counts;
+}
 export const libItem = <T>(table: LibTable, id: string) => one<T>(`SELECT * FROM ${table} WHERE id = ?`, id);
 export function createLibItem(table: LibTable, projectId: string, name: string) {
   const id = crypto.randomUUID();
@@ -192,7 +222,7 @@ export function createLibItem(table: LibTable, projectId: string, name: string) 
   return id;
 }
 /** Chỉ cập nhật các trường có trong danh sách cho phép của bảng. */
-export function updateLibItem(table: LibTable, id: string, fields: Record<string, string>) {
+export function updateLibItem(table: LibTable, id: string, fields: Record<string, string | null>) {
   const keys = Object.keys(fields).filter((k) => LIB_FIELDS[table].includes(k));
   if (!keys.length) return;
   db().prepare(`UPDATE ${table} SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map((k) => fields[k]), id);
@@ -201,13 +231,21 @@ export const deleteLibItem = (table: LibTable, id: string) => db().prepare(`DELE
 
 export const productBySource = (projectId: string, sourceId: string) =>
   one<Product>('SELECT * FROM product WHERE project_id = ? AND source_id = ?', projectId, sourceId);
-export function createProduct(p: Omit<Product, 'id' | 'created_at'>) {
+export function createProduct(p: Omit<Product, 'id' | 'created_at' | 'visual_spec' | 'brand'> & Partial<Pick<Product, 'visual_spec' | 'brand'>>) {
   const id = crypto.randomUUID();
-  db().prepare(`INSERT INTO product (id, project_id, name, link, price, facts, avoid, ref_ids, source_id, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-    .run(id, p.project_id, p.name, p.link, p.price, p.facts, p.avoid, p.ref_ids, p.source_id, now());
+  db().prepare(`INSERT INTO product (id, project_id, name, link, price, facts, avoid, ref_ids, source_id, visual_spec, brand, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    .run(id, p.project_id, p.name, p.link, p.price, p.facts, p.avoid, p.ref_ids, p.source_id, p.visual_spec ?? '', p.brand ?? '', now());
   return id;
 }
+
+/** Dòng DB → dữ liệu dùng cho kịch bản và prompt (camelCase). */
+export const toProductInfo = (x: Product) => ({
+  id: x.id, name: x.name, price: x.price, facts: x.facts, avoid: x.avoid, visualSpec: x.visual_spec, brand: x.brand,
+});
+export const toCharacterInfo = (c: Character) => ({
+  id: c.id, name: c.name, description: c.description, inFlow: c.in_flow === 1, masterId: c.master_id, homeId: c.home_id,
+});
 
 export const posts = (projectId: string, limit = 30) =>
   all<Post>('SELECT * FROM post WHERE project_id = ? ORDER BY created_at DESC LIMIT ?', projectId, limit);
@@ -218,3 +256,55 @@ export function createPost(p: Omit<Post, 'id' | 'created_at'>) {
   return id;
 }
 export const deletePost = (id: string) => db().prepare('DELETE FROM post WHERE id = ?').run(id).changes > 0;
+
+const SEARCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 ngày
+
+/** Lấy kết quả tìm ảnh đã cache nếu còn hạn; trả null nếu chưa có hoặc đã cũ. */
+export function getOutfitSearchCache<T>(cacheKey: string, maxAgeMs = SEARCH_CACHE_TTL_MS): T[] | null {
+  const row = one<{ items: string; created_at: string }>(
+    'SELECT items, created_at FROM outfit_search_cache WHERE cache_key = ?',
+    cacheKey,
+  );
+  if (!row) return null;
+  const age = Date.now() - Date.parse(row.created_at);
+  if (!Number.isFinite(age) || age > maxAgeMs) return null;
+  try {
+    const parsed = JSON.parse(row.items);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Lưu cache kết quả tìm ảnh và giữ tối đa 200 từ khóa gần nhất để DB gọn nhẹ. */
+export function setOutfitSearchCache(cacheKey: string, items: unknown[]) {
+  const d = db();
+  d.prepare(
+    `INSERT INTO outfit_search_cache (cache_key, items, created_at) VALUES (?, ?, ?)
+     ON CONFLICT(cache_key) DO UPDATE SET items = excluded.items, created_at = excluded.created_at`,
+  ).run(cacheKey, JSON.stringify(items), now());
+  d.prepare(
+    `DELETE FROM outfit_search_cache
+     WHERE cache_key NOT IN (SELECT cache_key FROM outfit_search_cache ORDER BY created_at DESC LIMIT 200)`,
+  ).run();
+}
+
+/** Danh sách assetId ảnh outfit mẫu đã từng dùng trong các video của kênh (mới nhất trước), để tái sử dụng không tốn lượt tìm. */
+export function recentRefOutfitIds(projectId: string, limit = 24): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of videos(projectId)) {
+    try {
+      const d = JSON.parse(v.draft) as { scenes?: { refOutfitId?: unknown }[] };
+      if (!Array.isArray(d.scenes)) continue;
+      for (const s of d.scenes) {
+        if (typeof s?.refOutfitId === 'string' && !seen.has(s.refOutfitId)) {
+          seen.add(s.refOutfitId);
+          out.push(s.refOutfitId);
+          if (out.length >= limit) return out;
+        }
+      }
+    } catch { /* bỏ qua bản nháp lỗi nếu có */ }
+  }
+  return out;
+}

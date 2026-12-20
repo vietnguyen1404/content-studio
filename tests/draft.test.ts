@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { DraftSchema, FPS, imageSeconds, mediaDefaults, newScene } from '../lib/draft';
+import { DraftSchema, formatTimecode, FPS, imageSeconds, mediaDefaults, newScene, newTextClip, parseTextRuns } from '../lib/draft';
 
 const img = (w: number, h: number) => ({ id: crypto.randomUUID(), kind: 'image' as const, width: w, height: h, durationMs: null });
 
@@ -44,4 +44,57 @@ test('bản nháp cũ (imagePrompt + motionPrompt) được ghép thành videoPr
   const old = { id: 'a', assetId: null, durationFrames: 90, motion: 'none', fit: 'cover', text: '', imagePrompt: 'Full shot, the woman.', motionPrompt: 'She spins.' };
   expect(DraftSchema.parse({ scenes: [old], music: null }).scenes[0].videoPrompt).toBe('Full shot, the woman. She spins.');
   expect(DraftSchema.parse({ scenes: [{ ...old, videoPrompt: 'new' }], music: null }).scenes[0].videoPrompt).toBe('new');
+});
+
+test('lớp chữ trên timeline theo frame (textClips): tạo mới, định dạng timecode và kiểm tra tính hợp lệ', () => {
+  expect(formatTimecode(0)).toBe('00:00:00');
+  expect(formatTimecode(45)).toBe('00:01:15');
+  expect(formatTimecode(30 * 65 + 7)).toBe('01:05:07');
+
+  const clip = newTextClip(30, 300);
+  expect(clip.startFrame).toBe(30);
+  expect(clip.endFrame).toBe(120); // mặc định 3 giây = 90 frame
+
+  const base = newScene(img(1080, 1920), 0, 3);
+  expect(DraftSchema.parse({ scenes: [base], music: null }).textClips).toEqual([]);
+  expect(DraftSchema.safeParse({ scenes: [base], textClips: [clip], music: null }).success).toBe(true);
+  // endFrame <= startFrame hoặc tọa độ ngoài khung phải bị từ chối
+  expect(DraftSchema.safeParse({ scenes: [base], textClips: [{ ...clip, endFrame: 30 }], music: null }).success).toBe(false);
+  expect(DraftSchema.safeParse({ scenes: [base], textClips: [{ ...clip, style: { ...clip.style, x: 1.5 } }], music: null }).success).toBe(false);
+  expect(DraftSchema.safeParse({ scenes: [base], textClips: [{ ...clip, style: { ...clip.style, color: 'red' } }], music: null }).success).toBe(false);
+});
+
+test('tách đoạn chữ nổi bật *từ*', () => {
+  expect(parseTextRuns('3 góc *sống ảo* ở Hội An')).toEqual([
+    { text: '3 góc ', highlight: false },
+    { text: 'sống ảo', highlight: true },
+    { text: ' ở Hội An', highlight: false },
+  ]);
+  expect(parseTextRuns('Giảm 5* nha')).toEqual([{ text: 'Giảm 5* nha', highlight: false }]);
+});
+
+test('giữ nguyên mediaSource, stylingNote, stylingSummary, palette, tag, refOutfit, textAuto, ctaText và hookOptions khi lưu/đọc bản nháp', () => {
+  const refId = crypto.randomUUID();
+  const s = {
+    ...newScene(img(1080, 1920), 0, 2), mediaSource: 'real_photo' as const, stylingNote: 'black skirt',
+    stylingSummary: 'Váy chữ A đen + túi kem', palette: ['#F5F0E6', '#111111'], tag: 'TẾT',
+    refOutfitId: refId, refOutfitMode: 'inspo' as const,
+  };
+  const parsed = DraftSchema.parse({
+    scenes: [s], music: null, style: 'showcase', textAuto: true, ctaText: 'Vote nhé', hookOptions: ['Hook 1', 'Hook 2'],
+  });
+  expect(parsed.scenes[0]).toMatchObject({
+    mediaSource: 'real_photo', stylingNote: 'black skirt', stylingSummary: 'Váy chữ A đen + túi kem',
+    palette: ['#F5F0E6', '#111111'], tag: 'TẾT', refOutfitId: refId, refOutfitMode: 'inspo',
+  });
+  expect(parsed.textAuto).toBe(true);
+  expect(parsed.ctaText).toBe('Vote nhé');
+  expect(parsed.hookOptions).toEqual(['Hook 1', 'Hook 2']);
+  // Bản nháp cũ thiếu các trường mới vẫn đọc được với giá trị mặc định.
+  const legacy = DraftSchema.parse({ scenes: [newScene(img(1080, 1920), 0, 3)], music: null });
+  expect(legacy.scenes[0]).toMatchObject({
+    mediaSource: 'flow', stylingNote: '', stylingSummary: '', palette: [], tag: '', refOutfitId: null, refOutfitMode: 'shop',
+  });
+  expect(legacy.textAuto).toBe(false);
+  expect(legacy.hookOptions).toEqual([]);
 });

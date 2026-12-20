@@ -1,39 +1,163 @@
 // Dựng MP4 từ bản nháp. Cách làm chuyển động và chữ đã đo ở S0 (ADR-016).
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, type Asset, asset as getAsset, render as getRender, updateRender, video as getVideo } from './db';
-import { type Draft, DraftSchema, FPS, type Fit, type Motion, type Scene, totalFrames } from './draft';
+import { type Draft, DraftSchema, FPS, type Fit, highlightColorFor, isFixedTiming, type Motion, type Scene, type Style, type TextClip, type TextStyle, totalFrames } from './draft';
 import { ffmpeg, probe, UserError } from './media';
 
 const W = 1080, H = 1920;
 const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
 const FONT_NAME = 'Be Vietnam Pro';
 
-const YELLOW = '&H00E5FF&', WHITE = '&HFFFFFF&'; // ASS ghi màu theo thứ tự xanh dương, xanh lá, đỏ
-
-/** Chữ người dùng gõ → dòng ASS: chuẩn hóa NFC (S0: chuỗi NFD hiện sai dấu), bỏ ký tự điều khiển của ASS, *từ* thành chữ vàng. */
-export function assText(text: string) {
-  return text.normalize('NFC').trim().replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N')
-    .replace(/\*([^*]+)\*/g, `{\\c${YELLOW}}$1{\\c${WHITE}}`);
+/** `#RRGGBB` → `&HBBGGRR&` dùng cho thẻ `\\c` trong ASS. */
+function hexToAssInline(hex: string) {
+  const h = hex.replace(/^#/, '').toUpperCase();
+  return `&H${h.slice(4, 6)}${h.slice(2, 4)}${h.slice(0, 2)}&`;
 }
-/** `hook`: chữ của cảnh mở đầu, là thứ quyết định người xem dừng lại hay lướt qua. */
-function writeAss(file: string, text: string, sec: number, hook: boolean) {
-  const ts = (s: number) => `0:${String(Math.floor(s / 60)).padStart(2, '0')}:${(s % 60).toFixed(2).padStart(5, '0')}`;
-  writeFileSync(file, [
+
+/** `#RRGGBB` → `&HAABBGGRR` dùng cho Style trong ASS (AA = 00 là đục hoàn toàn). */
+function hexToAssStyle(hex: string, alpha = '00') {
+  const h = hex.replace(/^#/, '').toUpperCase();
+  return `&H${alpha}${h.slice(4, 6)}${h.slice(2, 4)}${h.slice(0, 2)}`;
+}
+
+/** Chữ người dùng gõ → dòng ASS: chuẩn hóa NFC (S0: chuỗi NFD hiện sai dấu), bỏ ký tự điều khiển của ASS, *từ* đổi sang màu nổi bật. */
+export function assText(text: string, baseHex = '#FFFFFF', highlightHex = '#FFE500') {
+  const base = hexToAssInline(baseHex), hi = hexToAssInline(highlightHex);
+  return text.normalize('NFC').trim().replace(/\\/g, '/').replace(/\{/g, '(').replace(/\}/g, ')').replace(/\r?\n/g, '\\N')
+    .replace(/\*([^*]+)\*/g, `{\\c${hi}}$1{\\c${base}}`);
+}
+
+const assTimestamp = (sec: number) => {
+  const s = Math.max(0, sec);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const rem = (s % 60).toFixed(2).padStart(5, '0');
+  return `${h}:${String(m).padStart(2, '0')}:${rem}`;
+};
+
+function assStyleAndEvent(name: string, layer: number, text: string, startSec: number, endSec: number, style: TextStyle) {
+  const cx = Math.round(style.x * W);
+  const cy = Math.round(style.y * H);
+  const boxW = Math.round(style.maxWidth * W);
+  const an = style.align === 'left' ? 4 : style.align === 'right' ? 6 : 5;
+  const posX = style.align === 'left' ? Math.round(cx - boxW / 2) : style.align === 'right' ? Math.round(cx + boxW / 2) : cx;
+  // Tính lề sao cho vùng ngắt dòng của libass (W - marginL - marginR) luôn đúng bằng boxW ở mọi vị trí và kiểu căn lề.
+  const marginL = Math.max(0, Math.min(W - boxW, Math.round(cx - boxW / 2)));
+  const marginR = Math.max(0, W - marginL - boxW);
+
+  const primary = hexToAssStyle(style.color);
+  const bold = style.bold ? -1 : 0;
+  let borderStyle = 1;
+  let outlineColour = '&H00000000';
+  let backColour = '&H99000000';
+  let outline = Math.max(4, Math.round(style.size * 0.085));
+  let shadow = Math.max(2, Math.round(style.size * 0.04));
+
+  if (style.preset === 'none') {
+    borderStyle = 1;
+    outlineColour = '&H00000000';
+    backColour = '&H00000000';
+    outline = 0;
+    shadow = 0;
+  } else if (style.preset === 'box_dark') {
+    borderStyle = 3;
+    outlineColour = '&H00181818';
+    backColour = '&H00000000';
+    outline = Math.max(8, Math.round(style.size * 0.14));
+    shadow = 0;
+  } else if (style.preset === 'box_light') {
+    borderStyle = 3;
+    outlineColour = '&H00FFFFFF';
+    backColour = '&H00000000';
+    outline = Math.max(8, Math.round(style.size * 0.14));
+    shadow = 0;
+  } else if (style.preset === 'box_yellow') {
+    borderStyle = 3;
+    outlineColour = hexToAssStyle('#FFE500');
+    backColour = '&H00000000';
+    outline = Math.max(8, Math.round(style.size * 0.14));
+    shadow = 0;
+  } else if (style.preset === 'shadow') {
+    borderStyle = 1;
+    outlineColour = '&H00000000';
+    backColour = '&H66000000';
+    outline = 0;
+    shadow = Math.max(3, Math.round(style.size * 0.055));
+  }
+
+  const rotateTag = style.rotate !== 0 ? `\\org(${cx},${cy})\\frz${(-style.rotate).toFixed(1)}` : '';
+  const tags = `{\\an${an}\\pos(${posX},${cy})${rotateTag}}`;
+  const hiHex = highlightColorFor(style);
+
+  return {
+    styleLine: `Style: ${name},${FONT_NAME},${style.size},${primary},${outlineColour},${backColour},${bold},${borderStyle},${outline},${shadow},${an},${marginL},${marginR},40`,
+    dialogueLine: `Dialogue: ${layer},${assTimestamp(startSec)},${assTimestamp(endSec)},${name},${tags}${assText(text, style.color, hiHex)}`,
+  };
+}
+
+/** Tạo tệp ASS cho nhiều lớp chữ trên timeline theo từng frame (30 FPS). */
+export function buildTimelineAss(clips: TextClip[]): string {
+  const valid = clips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
+  const entries = valid.map((c, i) => assStyleAndEvent(`T${i}`, i, c.text, c.startFrame / FPS, c.endFrame / FPS, c.style));
+  return [
     '[Script Info]', 'ScriptType: v4.00+', `PlayResX: ${W}`, `PlayResY: ${H}`, 'WrapStyle: 0', '',
     '[V4+ Styles]',
     'Format: Name, Fontname, Fontsize, PrimaryColour, OutlineColour, BackColour, Bold, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV',
-    hook
-      // Hook: chữ to như tiêu đề, viền dày và đổ bóng để nổi trên nền sáng; đỉnh chữ cách mép trên 260 px
-      // (dưới thanh tab của TikTok/Reels), phía trên đầu nhân vật. Chọn ngày 13/12/2026 sau khi so ba kiểu trên khung hình thật.
-      ? `Style: Default,${FONT_NAME},112,&H00FFFFFF,&H00000000,&H99000000,-1,1,10,5,8,70,70,260`
-      // Chú thích: đáy chữ cách mép dưới 600 px, tránh vùng caption và nút của TikTok/Reels.
-      : `Style: Default,${FONT_NAME},72,&H00FFFFFF,&H00000000,&H80000000,-1,1,5,0,2,90,90,600`, '',
+    ...(entries.length ? entries.map((e) => e.styleLine) : [`Style: Default,${FONT_NAME},72,&H00FFFFFF,&H00000000,&H80000000,-1,1,5,0,5,60,60,40`]),
+    '',
     '[Events]', 'Format: Layer, Start, End, Style, Text',
-    // Hook có mặt từ khung hình đầu tiên; chú thích vào trễ 0,2 giây để tách khỏi cảnh trước.
-    `Dialogue: 0,${ts(hook ? 0 : 0.2)},${ts(Math.max(0.3, sec - 0.2))},Default,${assText(text)}`,
-  ].join('\n'));
+    ...entries.map((e) => e.dialogueLine),
+  ].join('\n');
+}
+
+/** Dán các lớp chữ timeline lên video gốc trong một lượt FFmpeg nhanh (giữ nguyên âm thanh). */
+export async function burnTextOnVideo(baseMp4: string, clips: TextClip[], outMp4: string, jobDir: string) {
+  const active = clips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
+  if (!active.length) throw new UserError('Chưa có lớp chữ nào để ghép.');
+  mkdirSync(jobDir, { recursive: true });
+  mkdirSync(path.dirname(outMp4), { recursive: true });
+  try {
+    writeFileSync(path.join(jobDir, 'timeline.ass'), buildTimelineAss(active));
+    const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
+    if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
+    await ffmpeg([
+      '-i', baseMp4,
+      '-vf', `ass=timeline.ass:fontsdir=${fonts},format=yuv420p`,
+      '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
+      '-c:a', 'copy', '-movflags', '+faststart', outMp4,
+    ], { cwd: jobDir });
+    const info = await probe(outMp4);
+    const v = info.streams.find((s) => s.codec_type === 'video');
+    if (v?.codec_name !== 'h264' || v.width !== W || v.height !== H) {
+      throw new Error('Video ghép chữ xuất ra không đạt chuẩn 1080×1920 H.264.');
+    }
+  } catch (e) {
+    rmSync(outMp4, { force: true });
+    throw e;
+  } finally {
+    rmSync(jobDir, { recursive: true, force: true });
+  }
+}
+
+/** Đường dẫn tương đối tới video gốc chưa in chữ của một lần xuất. */
+export function cleanBaseRelPath(videoId: string, renderId: string, fallbackOutput?: string | null): string {
+  const clean = `renders/${videoId}/${renderId}.mp4`;
+  if (existsSync(path.join(DATA_DIR, clean))) return clean;
+  return fallbackOutput ?? clean;
+}
+
+/** Xóa các bản MP4 ghép chữ cũ của cùng một renderId để không rác ổ đĩa (giữ lại video gốc và bản mới nhất). */
+export function cleanOldEditedMp4s(videoId: string, renderId: string, keepFileName?: string) {
+  const dir = path.join(DATA_DIR, 'renders', videoId);
+  if (!existsSync(dir)) return;
+  const prefix = `${renderId}-edit-`;
+  for (const name of readdirSync(dir)) {
+    if (name.startsWith(prefix) && name.endsWith('.mp4') && name !== keepFileName) {
+      rmSync(path.join(dir, name), { force: true });
+    }
+  }
 }
 
 // Z = độ phóng, FX/FY = mép trái/trên của khung nhìn (tỉ lệ 0..1), P = tiến độ 0..1.
@@ -48,56 +172,89 @@ function perspective(motion: Motion, frames: number) {
     ':sense=source:eval=frame:interpolation=cubic';
 }
 
-/** Đưa nguồn về khung w×h: lấp đầy (cắt mép) hoặc giữ trọn trên nền mờ của chính nó. */
-function fit(mode: Fit, w: number, h: number) {
-  const cover = `scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h}`;
-  return mode === 'cover' ? cover
-    : `split[bg0][fg0];[bg0]${cover},boxblur=40:2,eq=brightness=-0.08[bg];` +
-      `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
+/** Nhịp nảy nhẹ (1.038x → 1.0x trong 5 frame đầu ~0,17s) ngay điểm cắt đổi đồ để giấu lệch khung nền giữa các ảnh AI và bắt phách nhạc. */
+function beatPunch(punchFrames = 5, strength = 0.038) {
+  const E = `(1-in/${punchFrames})`;
+  const Z = `(1+${strength}*${E}*${E})`;
+  const M = `((1-1/${Z})/2)`;
+  const x0 = `W*${M}`, x1 = `W*(${M}+1/${Z})`, y0 = `H*${M}`, y1 = `H*(${M}+1/${Z})`;
+  return `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y0}':x2='${x0}':y2='${y1}':x3='${x1}':y3='${y1}'` +
+    `:sense=source:eval=frame:interpolation=cubic:enable='lt(n\\,${punchFrames})'`;
 }
 
-/** Lệnh FFmpeg dựng một cảnh thành clip H.264 1080×1920 không tiếng. Chạy với cwd = thư mục job. */
-export function sceneArgs(scene: Scene, a: { kind: string; file: string }, i: number, jobDir: string) {
+/**
+ * Clip tạo bằng Frames to Video từ ảnh tĩnh thường có ~0,3–0,4s đầu nhân vật khởi động từ tư thế tĩnh.
+ * Với kiểu đổi đồ/showcase, khi clip nguồn dài dư so với thời lượng cảnh, tự cắt bỏ phần khởi động ngắn này
+ * để vết cắt vào thẳng nhịp micro-choreography mượt mà mà không làm mất cử chỉ/biểu cảm chính.
+ */
+export function midGrooveSkipSec(scene: Scene, clipSec: number, fixed: boolean): number {
+  if (!fixed) return 0;
+  const sec = scene.durationFrames / FPS;
+  if (!(clipSec > sec + 0.05)) return 0;
+  const ideal = scene.purpose === 'content' ? 0.4 : scene.purpose === 'hook' ? 0.3 : 0.25;
+  return Math.round(Math.min(ideal, clipSec - sec - 0.02) * 1000) / 1000;
+}
+
+/** Đưa nguồn về khung w×h: lấp đầy (cắt mép) hoặc giữ trọn trên nền mờ của chính nó. */
+function fit(mode: Fit, w: number, h: number) {
+  const cover = `scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}`;
+  return mode === 'cover' ? cover
+    : `split[bg0][fg0];[bg0]${cover},boxblur=40:2,eq=brightness=-0.08[bg];` +
+      `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
+}
+
+/** Lệnh FFmpeg dựng một cảnh thành clip H.264 1080×1920 không tiếng (chưa in chữ để chỉnh chữ hậu kỳ ở màn Edit). */
+export function sceneArgs(
+  scene: Scene,
+  a: { kind: string; file: string },
+  i: number,
+  opts: { skipSec?: number; punch?: boolean } = {},
+) {
   const frames = scene.durationFrames, sec = frames / FPS;
+  const skip = opts.skipSec ?? 0;
   const chain: string[] = [];
   let input: string[];
   if (a.kind === 'video') {
     input = ['-i', a.file];
+    if (skip > 0) chain.push(`trim=start=${skip}`, 'setpts=PTS-STARTPTS');
     // Clip ngắn hơn cảnh thì giữ khung hình cuối.
     chain.push(fit(scene.fit, W, H), 'fps=30', `tpad=stop_mode=clone:stop_duration=${sec}`);
+    if (opts.punch && frames > 8) chain.push(beatPunch());
   } else {
     input = ['-framerate', String(FPS), '-i', a.file];
     // Phóng ảnh về 1350×2400 một lần, lặp khung hình, rồi mới chuyển động: nhanh hơn xử lý ảnh gốc ở mọi frame.
     chain.push(fit(scene.fit, 1350, 2400), `loop=loop=${frames - 1}:size=1`, `setpts=N/(${FPS}*TB)`);
     if (scene.motion !== 'none') chain.push(perspective(scene.motion, frames));
-    chain.push(`scale=${W}:${H}`);
-  }
-  if (scene.text.trim()) {
-    writeAss(path.join(jobDir, `s${i}.ass`), scene.text, sec, i === 0);
-    // Đường dẫn trong chuỗi bộ lọc phải tránh ký tự ":" và "\" (ổ đĩa Windows), nên dùng đường dẫn tương đối dạng "/".
-    const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
-    if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
-    chain.push(`ass=s${i}.ass:fontsdir=${fonts}`);
+    chain.push(`scale=${W}:${H}:flags=lanczos`);
   }
   // Không mờ dần từ/về màn đen: khung hình đầu phải có hình ngay, và video tự lặp lại không bị khựng.
   chain.push('format=yuv420p');
   return [...input, '-filter_complex', `[0:v]${chain.join(',')}[v]`, '-map', '[v]', '-frames:v', String(frames),
-    '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', `s${i}.mp4`];
+    '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', `s${i}.mp4`];
 }
 
-export type RenderInput = { draft: Pick<Draft, 'scenes' | 'music'>; files: Map<string, { kind: string; file: string }> };
+export type RenderFile = { kind: string; file: string; durationMs?: number | null };
+export type RenderInput = { draft: Pick<Draft, 'scenes' | 'music'> & { style?: Style }; files: Map<string, RenderFile> };
 type Hooks = { onProgress?: (pct: number) => void; onSpawn?: (p: ChildProcess) => void };
 
 /** Dựng cả video vào `out`. Dọn `jobDir` khi xong. Ném lỗi nếu đầu ra không đạt kiểm tra ffprobe. */
 export async function renderTimeline({ draft, files }: RenderInput, out: string, jobDir: string, hooks: Hooks = {}) {
   const { scenes, music } = draft;
+  const fixed = !!draft.style && isFixedTiming(draft.style);
   if (!scenes.length) throw new UserError('Video chưa có cảnh nào.');
   mkdirSync(jobDir, { recursive: true });
   mkdirSync(path.dirname(out), { recursive: true });
   const opts = { cwd: jobDir, onSpawn: hooks.onSpawn };
   try {
     for (const [i, s] of scenes.entries()) {
-      await ffmpeg(sceneArgs(s, files.get(s.assetId!)!, i, jobDir), opts);
+      const f = files.get(s.assetId!)!;
+      let skipSec = 0;
+      if (fixed && f.kind === 'video') {
+        const clipSec = f.durationMs != null ? f.durationMs / 1000 : Number((await probe(f.file)).format.duration) || 0;
+        skipSec = midGrooveSkipSec(s, clipSec, fixed);
+      }
+      const punch = fixed && i > 0 && s.purpose === 'content' && s.mediaSource !== 'real_photo';
+      await ffmpeg(sceneArgs(s, f, i, { skipSec, punch }), opts);
       hooks.onProgress?.(Math.round(((i + 1) / (scenes.length + 1)) * 100));
     }
     writeFileSync(path.join(jobDir, 'list.txt'), scenes.map((_, i) => `file 's${i}.mp4'`).join('\n'));
@@ -158,7 +315,7 @@ export function resolveFiles(draft: Draft, projectId: string): { files: RenderIn
     const a: Asset | undefined = getAsset(id);
     if (!a || a.project_id !== projectId || !kinds.includes(a.kind))
       return { error: 'Có tệp trong video không còn dùng được. Hãy xóa cảnh đó rồi thêm lại.' };
-    files.set(id, { kind: a.kind, file: path.join(DATA_DIR, a.path) });
+    files.set(id, { kind: a.kind, file: path.join(DATA_DIR, a.path), durationMs: a.duration_ms });
   }
   return { files };
 }
@@ -177,7 +334,14 @@ async function runRender(id: string) {
       onProgress: (progress) => updateRender(id, { progress }),
       onSpawn: (child) => (job.child = child),
     });
-    updateRender(id, { status: 'done', progress: 100, output_path: rel });
+    let finalRel = rel;
+    const activeClips = draft.textClips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
+    if (activeClips.length > 0) {
+      const editedName = `${id}-edit-${Date.now()}.mp4`;
+      finalRel = `renders/${r.video_id}/${editedName}`;
+      await burnTextOnVideo(path.join(DATA_DIR, rel), activeClips, path.join(DATA_DIR, finalRel), path.join(DATA_DIR, 'tmp', `${id}-txt`));
+    }
+    updateRender(id, { status: 'done', progress: 100, output_path: finalRel });
   } catch (e) {
     if (job.canceled) updateRender(id, { status: 'canceled' });
     else updateRender(id, {

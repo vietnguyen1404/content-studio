@@ -65,10 +65,10 @@ export async function importFile(dir: string, src: string, fileName: string): Pr
   try {
     if (kind === 'video') {
       media = path.join(path.dirname(src), 'normalized.mp4');
-      // Chuẩn hóa ngay lúc thêm: trình duyệt phát được và lúc dựng không gặp codec lạ (HEVC, tốc độ khung hình thay đổi).
+      // Chuẩn hóa ngay lúc thêm: giữ độ nét gần như gốc (CRF 14) để không hao hụt chi tiết khi dựng và ghép chữ.
       await ffmpeg(['-i', src, '-map', '0:v:0', '-map', '0:a:0?',
-        '-vf', 'scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2,fps=30,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', media]);
+        '-vf', 'scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,fps=30,format=yuv420p',
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', media]);
     }
     // FFmpeg tự xoay ảnh theo EXIF, nên kích thước ảnh nhỏ là kích thước đúng chiều.
     const at = kind === 'video' ? ['-ss', String(Math.min(1, duration / 2000))] : [];

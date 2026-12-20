@@ -4,9 +4,9 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync, readFileSync } from 'no
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
-import { type Draft, extError, FPS, newScene } from '../lib/draft';
+import { type Draft, extError, FPS, newScene, newTextClip } from '../lib/draft';
 import { ffmpeg, FFPROBE, type Imported, importFile, probe, run, UserError } from '../lib/media';
-import { assText, renderTimeline } from '../lib/render';
+import { assText, buildTimelineAss, burnTextOnVideo, midGrooveSkipSec, renderTimeline } from '../lib/render';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'studio-test-'));
 const f = (name: string) => path.join(dir, name);
@@ -119,6 +119,101 @@ describe('dựng video', () => {
     expect(existsSync(out)).toBe(false);
     expect(existsSync(f('job4'))).toBe(false);
   }, 60_000);
+  test('ghép nhiều lớp chữ theo từng frame lên video gốc đã xuất, giữ nguyên âm thanh', async () => {
+    const baseMp4 = f('base-for-burn.mp4');
+    await renderTimeline(
+      {
+        draft: { scenes: scenes().slice(0, 2), music: { assetId: imported['music.mp3'].id, volume: 0.8 } },
+        files: files(),
+      },
+      baseMp4,
+      f('job-base-burn'),
+    );
+    const c1 = newTextClip(0, 60);
+    const c2 = newTextClip(15, 60);
+    const burnedOut = f('burned-timeline.mp4');
+    await burnTextOnVideo(
+      baseMp4,
+      [
+        { ...c1, text: 'Mùng 1 *mặc gì*?', startFrame: 0, endFrame: 45, style: { ...c1.style, y: 0.18, preset: 'box_yellow', color: '#111111', rotate: -6 } },
+        { ...c2, text: 'Look 1: áo cardigan đỏ', startFrame: 20, endFrame: 60, style: { ...c2.style, y: 0.68, preset: 'box_dark', align: 'left' } },
+      ],
+      burnedOut,
+      f('job-burn-txt'),
+    );
+    const p = await probe(burnedOut);
+    const v = p.streams.find((s) => s.codec_type === 'video')!;
+    expect([v.codec_name, v.width, v.height]).toEqual(['h264', 1080, 1920]);
+    expect(p.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
+    expect(Number(p.format.duration)).toBeCloseTo(2, 1);
+    expect(existsSync(baseMp4)).toBe(true); // video gốc vẫn giữ nguyên để sửa lại bất cứ lúc nào
+  }, 60_000);
+
+  test('kiểu looks: tự cắt bỏ đoạn đứng đơ đầu clip (Mid-Groove Cut) và chạy Beat-Punch mượt mà ở điểm đổi đồ', async () => {
+    const hookScene = { ...newScene(info('clip.mp4'), 0, 1), purpose: 'hook' as const, durationFrames: Math.round(1.6 * FPS) };
+    const lookScene = { ...newScene(info('clip.mp4'), 1, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
+    // Clip Flow chuẩn 4,01s: cảnh hook 3,7s bỏ ~0,29s đầu; cảnh look 1,8s và 3,3s bỏ đủ 0,4s đầu (không bao giờ lố 4,01s).
+    expect(midGrooveSkipSec({ ...hookScene, durationFrames: Math.round(3.7 * FPS) }, 4.011, true)).toBeCloseTo(0.291, 2);
+    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(1.8 * FPS) }, 4.011, true)).toBe(0.4);
+    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3.3 * FPS) }, 4.011, true)).toBe(0.4);
+    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3.8 * FPS) }, 4.011, true)).toBeCloseTo(0.191, 2);
+    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3 * FPS) }, 2.0, true)).toBe(0);
+    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(1.8 * FPS) }, 4.011, false)).toBe(0);
+
+    const out = f('out-looks-punch.mp4');
+    await renderTimeline({ draft: { style: 'looks', scenes: [hookScene, lookScene], music: null }, files: files() }, out, f('job-looks-punch'));
+    const p = await probe(out);
+    const v = p.streams.find((s) => s.codec_type === 'video')!;
+    expect([v.codec_name, v.width, v.height, v.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
+    expect(Number(p.format.duration)).toBeCloseTo(2.8, 1);
+  }, 60_000);
+});
+
+test('buildTimelineAss: tạo nhiều lớp chữ độc lập đúng frame bắt đầu/kết thúc, tọa độ và góc xoay', () => {
+  const base = newTextClip(0, 120);
+  const ass = buildTimelineAss([
+    {
+      ...base,
+      text: 'Look 1 *xinh*',
+      startFrame: 15, // 0.50s
+      endFrame: 75,   // 2.50s
+      style: { x: 0.4, y: 0.3, size: 80, maxWidth: 0.7, align: 'left', rotate: 10, color: '#111111', preset: 'box_light', bold: true },
+    },
+    {
+      ...base,
+      id: 'c2',
+      text: 'Chồng lớp thứ hai',
+      startFrame: 30, // 1.00s
+      endFrame: 90,   // 3.00s
+      style: { ...base.style, y: 0.75, preset: 'outline' },
+    },
+    {
+      ...base,
+      id: 'c3',
+      text: 'Chữ *không nền*',
+      startFrame: 0,
+      endFrame: 60,
+      style: { ...base.style, y: 0.13, color: '#111111', preset: 'none' },
+    },
+  ]);
+  expect(ass).toContain('Style: T0,Be Vietnam Pro,80,&H00111111,&H00FFFFFF,&H00000000,-1,3,');
+  expect(ass).toContain('Dialogue: 0,0:00:00.50,0:00:02.50,T0,{\\an4\\pos(54,576)\\org(432,576)\\frz-10.0}');
+  expect(ass).toContain('{\\c&H481DE1&}xinh{\\c&H111111&}');
+  expect(ass).toContain('Dialogue: 1,0:00:01.00,0:00:03.00,T1,');
+  expect(ass).toContain('Style: T2,Be Vietnam Pro,84,&H00111111,&H00000000,&H00000000,-1,1,0,0,');
+  expect(ass).toContain('{\\c&H481DE1&}không nền{\\c&H111111&}');
+});
+
+test('buildTimelineAss: lề trái/phải luôn chừa đúng bề rộng maxWidth khi căn trái hoặc phải gần mép (tránh LOOK 1 bị rớt số xuống dòng)', () => {
+  const base = newTextClip(0, 60);
+  const ass = buildTimelineAss([
+    { ...base, id: 'l', text: 'LOOK 1', style: { x: 0.2, y: 0.445, size: 46, maxWidth: 0.3, align: 'left', rotate: 0, color: '#FFFFFF', preset: 'outline', bold: false } },
+    { ...base, id: 'r', text: 'LOOK 2', style: { x: 0.8, y: 0.445, size: 46, maxWidth: 0.3, align: 'right', rotate: 0, color: '#FFFFFF', preset: 'outline', bold: false } },
+  ]);
+  // W=1080, maxWidth=0.3 → boxW=324: căn trái x=0.2 (cx=216) → marginL=54, marginR=702 (1080-54-702 = 324)
+  expect(ass).toContain(',4,54,702,40');
+  // căn phải x=0.8 (cx=864) → marginL=702, marginR=54 (1080-702-54 = 324)
+  expect(ass).toContain(',6,702,54,40');
 });
 
 test('chữ ASS: chuẩn hóa NFC, không để lọt lệnh định dạng', () => {

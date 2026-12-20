@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { characters, products, project, video } from '@/lib/db';
+import { characters, products, project, toCharacterInfo, toProductInfo, video } from '@/lib/db';
 import { STYLES } from '@/lib/draft';
 import { generate } from '@/lib/gemini';
 import { UserError } from '@/lib/media';
@@ -9,7 +9,7 @@ const Body = z.object({
   topic: z.string().trim().min(3).max(500),
   style: z.enum(STYLES),
   setting: z.string().max(300),
-  seconds: z.number().int().min(10).max(90),
+  seconds: z.number().int().min(8).max(90),
   characterId: z.uuid().nullable(),
   productIds: z.array(z.uuid()).max(10),
 });
@@ -21,10 +21,11 @@ export async function POST(req: Request, ctx: RouteContext<'/api/videos/[id]/scr
   const body = Body.safeParse(await req.json().catch(() => null));
   if (!body.success) return Response.json({ error: 'Hãy nhập chủ đề (ít nhất vài chữ).' }, { status: 400 });
   const { topic, style, setting, seconds, characterId, productIds } = body.data;
+  const c = characters(v.project_id).find((c) => c.id === characterId);
   const prompt = buildScriptPrompt({
     topic, style, setting, seconds, channel: project(v.project_id)!.name, forChat: true,
-    character: characters(v.project_id).find((c) => c.id === characterId),
-    products: products(v.project_id).filter((p) => productIds.includes(p.id)),
+    character: c && toCharacterInfo(c),
+    products: products(v.project_id).filter((p) => productIds.includes(p.id)).map(toProductInfo),
   });
   try {
     for (let attempt = 0; ; attempt++) { // đọc lỗi thì thử lại một lần: model đôi khi trả JSON chưa đúng khuôn

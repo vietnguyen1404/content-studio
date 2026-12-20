@@ -1,5 +1,6 @@
 'use client';
-import { Copy, Download, Film, Music, Square } from 'lucide-react';
+import { Copy, Download, Film, Music, SlidersHorizontal, Square } from 'lucide-react';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 import { api, copy, mediaUrl } from '@/app/client';
@@ -50,8 +51,8 @@ export function MusicCard({ music, asset, busy, onChange, onFiles }: {
 
 const busy = (r?: RenderInfo) => r?.status === 'queued' || r?.status === 'processing';
 
-export function ExportCard({ videoId, title, initial, save, canStart, hint }: {
-  videoId: string; title: string; initial: RenderInfo[]; save: () => Promise<void>; canStart: boolean; hint: string;
+export function ExportCard({ projectId, videoId, title, initial, save, canStart, hint, textCount }: {
+  projectId: string; videoId: string; title: string; initial: RenderInfo[]; save: () => Promise<void>; canStart: boolean; hint: string; textCount: number;
 }) {
   const [renders, setRenders] = useState(initial);
   const [latest, ...older] = renders;
@@ -98,16 +99,24 @@ export function ExportCard({ videoId, title, initial, save, canStart, hint }: {
               <Film /> {latest?.status === 'done' ? 'Xuất lại video' : 'Xuất video'}
             </Button>
             {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
+            {textCount > 0 && <p className="text-xs text-muted-foreground">Tự động in {textCount} lớp chữ lên video khi xuất. Có thể chỉnh lại ở nút Edit sau khi xuất.</p>}
           </>
         )}
         {latest?.status === 'failed' && <Alert variant="destructive"><AlertDescription className="break-words">{latest.error}</AlertDescription></Alert>}
         {latest?.status === 'canceled' && <p className="text-sm text-muted-foreground">Đã dừng lần xuất gần nhất.</p>}
         {latest?.status === 'done' && (
           <div className="space-y-2">
-            <video key={latest.id} controls playsInline src={mediaUrl(latest.output_path!)} className="mx-auto aspect-[9/16] max-h-[60vh] rounded-lg bg-black" />
-            <Button asChild variant="secondary" className="w-full">
-              <a href={download(latest)}><Download /> Tải video về máy</a>
-            </Button>
+            <video key={`${latest.id}-${latest.output_path}`} controls playsInline src={mediaUrl(latest.output_path!)} className="mx-auto aspect-[9/16] max-h-[60vh] rounded-lg bg-black" />
+            <div className="grid grid-cols-2 gap-2">
+              <Button asChild variant="default" className="w-full">
+                <Link href={`/channels/${projectId}/videos/${videoId}/edit?render=${latest.id}`}>
+                  <SlidersHorizontal /> Edit {textCount > 0 ? `(${textCount} chữ)` : 'video'}
+                </Link>
+              </Button>
+              <Button asChild variant="secondary" className="w-full">
+                <a href={download(latest)}><Download /> Tải MP4</a>
+              </Button>
+            </div>
           </div>
         )}
         {older.some((r) => r.status === 'done') && (

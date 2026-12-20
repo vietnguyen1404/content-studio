@@ -46,14 +46,20 @@ export async function setKey(apiKey: string) {
 }
 export const clearKey = () => { g.__geminiKey = undefined; };
 
-/** Gửi lệnh, trả về văn bản. */
+export type InlineImage = { mimeType: string; data: string };
+
+/** Gửi lệnh (có thể kèm ảnh tham chiếu cho Gemini Vision), trả về văn bản. */
 // ponytail: chưa ép khuôn JSON qua generationConfig vì docs có hai cách viết và chưa thử được với key thật;
 // lệnh đã kèm mẫu JSON và kết quả được kiểm bằng zod. Thêm schema khi đã thử với key thật.
-export async function generate(prompt: string): Promise<string> {
+export async function generate(prompt: string, images: InlineImage[] = []): Promise<string> {
   if (!hasKey()) throw new UserError('Chưa kết nối Gemini. Vào "Cài đặt AI" để dán API key.');
+  const parts = [
+    ...images.map((img) => ({ inline_data: { mime_type: img.mimeType, data: img.data } })),
+    { text: prompt },
+  ];
   const body = await call(`models/${MODEL}:generateContent`, {
     method: 'POST',
-    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }] }),
+    body: JSON.stringify({ contents: [{ role: 'user', parts }] }),
   });
   if (body.promptFeedback?.blockReason) throw new UserError('Gemini từ chối chủ đề này. Hãy diễn đạt chủ đề khác đi.');
   const cand = body.candidates?.[0];

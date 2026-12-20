@@ -25,13 +25,119 @@ export const FIT_LABELS: Record<Fit, string> = {
 };
 
 const uuid = z.uuid();
-export const STYLES = ['dance', 'vlog', 'walk', 'looks'] as const;
+export const STYLES = ['dance', 'vlog', 'walk', 'looks', 'showcase'] as const;
 export type Style = (typeof STYLES)[number];
-export const STYLE_LABELS: Record<Style, string> = { dance: 'Nhảy theo trend TikTok', vlog: 'Daily vlog', walk: 'Dạo phố khoe outfit', looks: 'Một món, nhiều cách phối' };
+export const STYLE_LABELS: Record<Style, string> = {
+  dance: 'Nhảy theo trend TikTok', vlog: 'Daily vlog', walk: 'Dạo phố khoe outfit',
+  looks: 'Biến hình nhiều look (kéo reach)', showcase: 'Showcase 1 set/brand (chốt đơn)',
+};
+/** Kiểu cắt cảnh theo thời lượng cố định của kịch bản: chỉ lấy phần đầu của clip Flow, không theo độ dài clip. */
+export const FIXED_TIMING_STYLES: readonly Style[] = ['looks', 'showcase'];
+export const isFixedTiming = (s: Style) => FIXED_TIMING_STYLES.includes(s);
+/** Khoảng tổng thời lượng nên có (giây). Kiểu đổi đồ/showcase: 10–18 giây như các kênh viral cùng format. */
+export const STYLE_RANGE: Record<Style, [number, number]> = {
+  dance: [20, 35], vlog: [20, 35], walk: [20, 35], looks: [10, 18], showcase: [10, 18],
+};
+export const MEDIA_SOURCES = ['flow', 'real_photo'] as const;
+export const REF_OUTFIT_MODES = ['shop', 'inspo'] as const;
+export type RefOutfitMode = (typeof REF_OUTFIT_MODES)[number];
 export const PURPOSES = ['hook', 'content', 'product', 'cta'] as const;
 export const PURPOSE_LABELS: Record<(typeof PURPOSES)[number], string> = {
   hook: 'Mở đầu', content: 'Nội dung', product: 'Sản phẩm', cta: 'Kết',
 };
+
+export const TEXT_PRESETS = ['none', 'outline', 'shadow', 'box_dark', 'box_light', 'box_yellow'] as const;
+export type TextPreset = (typeof TEXT_PRESETS)[number];
+export const TEXT_PRESET_LABELS: Record<TextPreset, string> = {
+  none: 'Không nền',
+  outline: 'Viền đen',
+  shadow: 'Đổ bóng',
+  box_dark: 'Nền đen',
+  box_light: 'Nền trắng',
+  box_yellow: 'Nền vàng',
+};
+export const TEXT_ALIGNS = ['left', 'center', 'right'] as const;
+export type TextAlign = (typeof TEXT_ALIGNS)[number];
+
+/** Vị trí và kiểu chữ trên khung hình dọc 1080×1920. Tọa độ x, y là tâm khối chữ theo tỉ lệ 0..1. */
+export const TextStyleSchema = z.object({
+  x: z.number().min(0.05).max(0.95),
+  y: z.number().min(0.05).max(0.95),
+  size: z.number().int().min(36).max(160),
+  maxWidth: z.number().min(0.3).max(0.96),
+  align: z.enum(TEXT_ALIGNS),
+  rotate: z.number().min(-45).max(45),
+  color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+  preset: z.enum(TEXT_PRESETS),
+  bold: z.boolean().default(true),
+});
+export type TextStyle = z.infer<typeof TextStyleSchema>;
+
+/** Kiểu chữ mặc định: đặt phía trên đầu nhân vật để dễ đọc và không che mất người hay trang phục. */
+export function defaultTextStyle(sceneIndex: number): TextStyle {
+  return sceneIndex === 0
+    ? { x: 0.5, y: 0.14, size: 100, maxWidth: 0.87, align: 'center', rotate: 0, color: '#FFFFFF', preset: 'outline', bold: true }
+    : { x: 0.5, y: 0.14, size: 72, maxWidth: 0.85, align: 'center', rotate: 0, color: '#FFFFFF', preset: 'outline', bold: true };
+}
+
+/** Một lớp chữ trên thanh timeline theo từng frame (30 FPS) kiểu CapCut. */
+export const TextClipSchema = z.object({
+  id: z.string().min(1).max(64),
+  text: z.string().max(300),
+  startFrame: z.number().int().min(0).max(FPS * 600),
+  endFrame: z.number().int().min(1).max(FPS * 600),
+  style: TextStyleSchema,
+}).refine((c) => c.endFrame > c.startFrame, { message: 'endFrame phải lớn hơn startFrame' });
+export type TextClip = z.infer<typeof TextClipSchema>;
+
+/** Tạo lớp chữ mới tại frame con trỏ hiện tại, dài mặc định 3 giây (tối thiểu 5 frame). */
+export function newTextClip(startFrame: number, videoFrames: number): TextClip {
+  const safeTotal = Math.max(10, videoFrames);
+  const start = Math.max(0, Math.min(startFrame, safeTotal - 5));
+  const end = Math.min(safeTotal, Math.max(start + 5, start + 3 * FPS));
+  return {
+    id: crypto.randomUUID(),
+    text: 'Nhập chữ…',
+    startFrame: start,
+    endFrame: end,
+    style: { x: 0.5, y: 0.5, size: 84, maxWidth: 0.84, align: 'center', rotate: 0, color: '#FFFFFF', preset: 'outline', bold: true },
+  };
+}
+
+/** Định dạng frame sang timecode chuẩn `MM:SS:FF` (30 FPS). */
+export function formatTimecode(frame: number): string {
+  const f = Math.max(0, Math.round(frame));
+  const totalSec = Math.floor(f / FPS);
+  const ff = f % FPS;
+  const mm = Math.floor(totalSec / 60);
+  const ss = totalSec % 60;
+  return `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}:${String(ff).padStart(2, '0')}`;
+}
+
+/** Tách chuỗi có *từ nổi bật* thành từng đoạn để hiển thị giống nhau ở giao diện xem trước và khi xuất video. */
+export function parseTextRuns(text: string): { text: string; highlight: boolean }[] {
+  const runs: { text: string; highlight: boolean }[] = [];
+  const re = /\*([^*]+)\*/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const idx = m.index ?? 0;
+    if (idx > last) runs.push({ text: text.slice(last, idx), highlight: false });
+    runs.push({ text: m[1], highlight: true });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) runs.push({ text: text.slice(last), highlight: false });
+  return runs;
+}
+
+/** Màu chữ nổi bật cho *từ* sao cho luôn tương phản tốt với màu nền và màu chữ chính. */
+export function highlightColorFor(style: Pick<TextStyle, 'color' | 'preset'>): string {
+  const c = style.color.toUpperCase();
+  if (style.preset === 'box_yellow' || style.preset === 'box_light') return '#E11D48';
+  if (style.preset === 'none' && (c === '#111111' || c === '#000000')) return '#E11D48';
+  if (c === '#FFE500' || c === '#FACC15') return '#FFFFFF';
+  return '#FFE500';
+}
+
 // Các trường có .default() để bản nháp lưu từ phiên bản cũ vẫn đọc được.
 // Bản nháp cũ có imagePrompt + motionPrompt thay vì videoPrompt: ghép lại để prompt không biến mất.
 const legacyPrompt = (s: unknown) => {
@@ -46,13 +152,34 @@ export const SceneSchema = z.preprocess(legacyPrompt, z.object({
   durationFrames: z.number().int().min(FPS / 2).max(FPS * 120),
   motion: z.enum(MOTIONS),
   fit: z.enum(FITS),
-  text: z.string().max(300),
+  text: z.string().max(300).default(''),
   purpose: z.enum(PURPOSES).default('content'),
   videoPrompt: z.string().max(2000).default(''), // prompt cho Google Flow
   showsProduct: z.boolean().default(false),
+  /** 'real_photo': cảnh cận chất vải dùng ảnh/clip quay thật thay vì clip Flow. */
+  mediaSource: z.enum(MEDIA_SOURCES).catch('flow').default('flow'),
+  /** Món phối kèm, giày, túi, tóc của look này (tiếng Anh) để ghép ảnh khung đầu (Try-On). */
+  stylingNote: z.string().transform((s) => s.slice(0, 1000)).catch('').default(''),
+  /** Tóm tắt outfit + phụ kiện bằng tiếng Việt để người dùng duyệt gu nhanh trước khi ghép ảnh. */
+  stylingSummary: z.string().transform((s) => s.slice(0, 500)).catch('').default(''),
+  /** 2–3 mã màu hex (#RRGGBB) chủ đạo của look để kiểm tra độ ăn nhập bảng màu. */
+  palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(3).catch([]).default([]),
+  /** Nhãn chủ đề nhỏ cạnh hông (XUÂN, THU/ĐÔNG → TẾT…). */
+  tag: z.string().max(40).catch('').default(''),
+  /** Ảnh outfit mẫu (từ shop hoặc Pinterest) để chép nguyên bộ phối sang Mia (Outfit Transfer). */
+  refOutfitId: uuid.nullable().catch(null).default(null),
+  /** 'shop': ảnh mẫu của chính shop (2 ảnh: Mia + ảnh shop); 'inspo': ảnh phối tham khảo từ Pinterest/shop khác (3 ảnh). */
+  refOutfitMode: z.enum(REF_OUTFIT_MODES).catch('shop').default('shop'),
 }));
 export const DraftSchema = z.object({
   scenes: z.array(SceneSchema).max(200),
+  textClips: z.array(TextClipSchema).max(200).default([]),
+  /** true: lớp chữ do app tự sinh từ kịch bản, tự tính lại khi đổi thời lượng cảnh. Sửa tay trong màn Edit thì thành false. */
+  textAuto: z.boolean().default(false),
+  /** Câu kêu gọi bình luận ở 1,5 giây cuối (kiểu looks/showcase). */
+  ctaText: z.string().max(80).default(''),
+  /** 3 phương án hook do AI gợi ý để chọn nhanh ở cảnh mở đầu. */
+  hookOptions: z.array(z.string().max(150)).max(5).default([]),
   music: z.object({ assetId: uuid, volume: z.number().min(0).max(1) }).nullable(),
   topic: z.string().max(500).default(''),
   style: z.enum(STYLES).default('vlog'), // kiểu nhảy cần chép động tác từ video mẫu, Flow không làm được (thử 2026-12-12)

@@ -3,37 +3,90 @@
 import { UserError } from './media';
 
 const API = 'https://api.accesstrade.vn/v2/tiktokshop_product_feeds';
-export const SORTS = { BEST_SELLERS: 'Bán chạy nhất', HIGH_COMMISSION_RATE: 'Hoa hồng cao nhất' } as const;
+export const SORTS = {
+  BEST_SELLERS: 'Bán chạy nhất',
+  RECOMMENDED: 'Phù hợp nhất',
+  HIGH_COMMISSION_RATE: 'Hoa hồng cao nhất',
+  NEWLY_RELEASED: 'Mới lên kệ',
+} as const;
 export type Sort = keyof typeof SORTS;
 
 export type HotProduct = {
   id: string; title: string; image: string; url: string; shop: string;
   price: number; sold: number; commissionPct: number; commissionVnd: number;
+  categories?: string[]; inStock?: boolean;
 };
 
 type Raw = {
-  id: string; title: string; main_image_url?: string; detail_link: string; units_sold?: number; shop?: { name?: string };
+  id: string; title: string; main_image_url?: string; detail_link: string; units_sold?: number;
+  has_inventory?: boolean; shop?: { name?: string };
+  category_chains?: { id?: string; local_name?: string }[];
   sales_price?: { minimum_amount?: string }; original_price?: { minimum_amount?: string };
   commission?: { rate?: string | number; amount?: string };
 };
 
 /** API thật trả tỉ lệ hoa hồng dạng phân số ("0.11666" = 11,67%), khác tài liệu (3587 = 35,87%). */
 export function toHot(p: Raw): HotProduct {
+  const categories = (p.category_chains ?? [])
+    .map((c) => c.local_name?.trim())
+    .filter((x): x is string => Boolean(x));
   return {
     id: p.id, title: p.title.trim(), image: p.main_image_url ?? '', url: p.detail_link, shop: p.shop?.name ?? '',
     price: Math.round(Number(p.sales_price?.minimum_amount ?? p.original_price?.minimum_amount ?? 0)),
     sold: p.units_sold ?? 0,
     commissionPct: Math.round(Number(p.commission?.rate ?? 0) * 10000) / 100,
     commissionVnd: Math.round(Number(p.commission?.amount ?? 0)),
+    ...(categories.length > 0 ? { categories } : {}),
+    ...(p.has_inventory === false ? { inStock: false } : {}),
   };
 }
 
-// ponytail: lọc bằng danh sách từ khóa, không tốn phí gọi AI; sửa danh sách khi thấy lọt hàng lạ.
+// Lọc bằng từ khóa trên tiêu đề + tên shop + category_chains (nếu API trả về), không tốn phí gọi AI.
+// Chuẩn hóa NFC trước khi so khớp để không trượt các tiêu đề gõ tổ hợp (NFD) từ macOS/iOS.
 // \b của JS chỉ hiểu chữ Latin không dấu, nên dùng ranh giới chữ Unicode.
 const words = (w: string) => new RegExp(`(?<!\\p{L})(${w})(?!\\p{L})`, 'iu');
-const OUTFIT = words('áo|váy|đầm|quần|set|bộ đồ|blazer|vest|croptop|jumpsuit|yếm|cardigan|sơ mi|jacket|hoodie|măng tô|khoác');
-const NOT_OUTFIT = words('ngủ|vít|khuy cài|phụ kiện|kim loại|trung niên|lót|bra|tất|vớ|móng|kẹp|móc|bé gái|bé trai|trẻ em|cho bé|nam|bầu|mặc nhà');
-export const isOutfit = (p: HotProduct) => p.sold > 0 && p.commissionPct > 0 && OUTFIT.test(p.title) && !NOT_OUTFIT.test(p.title);
+const OUTFIT = words(
+  'áo|váy|đầm|quần|set đồ|set bộ|set áo|set váy|bộ đồ|blazer|vest|croptop|crop top|jumpsuit|yếm|cardigan|sơ mi|jacket|hoodie|măng tô|khoác|tweed|gile|baby tee|tanktop|' +
+  'giày|guốc|sục|sandal|loafer|mary jane|bốt|boots|túi xách|túi đeo|túi tote|túi kẹp nách|túi hến',
+);
+const WOMEN_HINT = words('nữ|women|woman|nàng|tiểu thư|chị em|váy|đầm|croptop|crop top|yếm|tôn dáng|hack dáng|mary jane|cao gót|guốc|túi xách');
+const UNISEX = words('unisex');
+const NOT_OUTFIT = words(
+  // Đồ nam / menswear
+  'nam|nam giới|menswear|men|mens|boy|boys|gentleman|quý ông|phái mạnh|bạn trai|chồng|đàn ông|cà vạt|cavat|sidetab|smart-tab|derby|boxer|sịp|' +
+  // Đồ ngủ / nội y / trẻ em / bầu / trung niên
+  'ngủ|pijama|pyjama|mặc nhà|trung niên|đồ lót|áo lót|quần lót|nội y|lót giày|bra|áo ngực|tất|vớ|bé gái|bé trai|trẻ em|cho bé|em bé|bầu|sau sinh|học sinh|cấp 3|' +
+  // Dụng cụ / gia dụng trong nhà / phi thời trang
+  'gia dụng|dụng cụ|vít|ốc vít|cờ lê|mỏ lết|kìm|búa|khoan|khuy cài|phụ kiện|kim loại|móng tay|móng chân|sơn móng|' +
+  'kẹp tóc|kẹp điện thoại|kẹp quần áo|kẹp phơi|kẹp càng cua|kẹp giấy|móc treo|móc áo|móc quần|móc phơi|móc dán|móc khóa|' +
+  'giàn phơi|cây phơi|dây phơi|giá treo|kệ|tủ vải|tủ nhựa|tủ quần áo|túi giặt|bàn ủi|bàn là|lăn bụi|' +
+  'nước giặt|nước xả|nước tẩy|tẩy rửa|bồn cầu|nhà tắm|nhà bếp|lau nhà|cọ rửa|chổi|máy cạo râu|tỉa lông|' +
+  'quà tặng|hộp quà|điện thoại|xe máy|ô tô|pin|bóng đèn|đèn led|ổ cắm|quạt|nồi|chảo|bình giữ nhiệt|' +
+  'thảm|rèm|ga giường|chăn|gối|khăn lau|khăn mặt|khăn tắm|khăn giấy|khăn ướt|gương|bọc ghế|bọc sofa|bọc nệm|áo ghế|áo gối|áo nệm|áo mưa|tạp dề|găng tay|bao tay|khẩu trang|thú cưng|cho chó|cho mèo|' +
+  // Đồng phục y tế / lao động / thể thao chuyên dụng
+  'scrubs|bác sĩ|y tế|phòng mổ|phẫu thuật|đồng phục|bảo hộ lao động|công nhân|bảo vệ|đá bóng|bóng đá|bóng rổ',
+);
+const NOT_CATEGORY = words('thời trang nam|đồ nam|menswear|nhà cửa|gia dụng|dụng cụ|điện tử|mẹ & bé|thú cưng|ô tô|xe máy|sức khỏe|thực phẩm|mỹ phẩm');
+const PLACE_NAM = new RegExp('(?<!\\p{L})(việt nam|viet nam|miền nam|hà nam|quảng nam|nam định|nam bộ)(?!\\p{L})', 'giu');
+const HAS_WOMEN = words('nữ|women|woman');
+
+/** Khi bật lọc đồ nữ, tự bổ sung "nữ" vào từ khóa để API AccessTrade trả ít đồ nam/gia dụng hơn. */
+export function prepareKeyword(keyword: string, womenOnly: boolean) {
+  const kw = keyword.trim().normalize('NFC');
+  if (!womenOnly || !kw || HAS_WOMEN.test(kw)) return kw;
+  return `${kw} nữ`;
+}
+
+export function isOutfit(p: HotProduct) {
+  if (p.sold <= 0 || p.commissionPct <= 0 || p.inStock === false) return false;
+  const title = p.title.normalize('NFC');
+  const full = `${title} ${p.shop}`.normalize('NFC').replace(PLACE_NAM, ' ');
+  const cats = (p.categories ?? []).join(' ').normalize('NFC');
+  if (cats && NOT_CATEGORY.test(cats)) return false;
+  if (!OUTFIT.test(title) || NOT_OUTFIT.test(full)) return false;
+  if (UNISEX.test(full) && !WOMEN_HINT.test(full)) return false;
+  return true;
+}
 
 function token() {
   const t = process.env.ACCESSTRADE_TOKEN;

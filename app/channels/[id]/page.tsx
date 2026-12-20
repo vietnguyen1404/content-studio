@@ -38,21 +38,27 @@ export default async function ChannelVideos({ params }: PageProps<'/channels/[id
       ) : (
         <ul className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
           {list.map((v) => (
-            <li key={v.id} className="group/item relative">
-              <Link href={`/channels/${id}/videos/${v.id}`} className="group block">
-                <Card className="gap-0 overflow-hidden py-0 transition-shadow group-hover:shadow-md group-hover:ring-2 group-hover:ring-primary/40">
-                  {/* Khung 4:5 thay cho 9:16 để thẻ thấp lại; ảnh canh phía trên để vẫn thấy mặt nhân vật. */}
-                  <div className="flex aspect-4/5 items-center justify-center bg-muted">
+            <li key={v.id} className="group/item relative flex">
+              <Link href={`/channels/${id}/videos/${v.id}`} className="group flex w-full">
+                <Card className="flex h-full w-full flex-col gap-0 overflow-hidden py-0 transition-shadow group-hover:shadow-md group-hover:ring-2 group-hover:ring-primary/40">
+                  {/* Khung 4:5 cố định (ảnh absolute inset-0 để không bao giờ kéo giãn chiều cao thẻ). */}
+                  <div className="relative aspect-4/5 w-full shrink-0 overflow-hidden bg-muted">
                     {v.thumb
                       // eslint-disable-next-line @next/next/no-img-element -- ảnh nhỏ phục vụ từ máy, không cần tối ưu
-                      ? <img src={mediaUrl(v.thumb)} alt="" className="h-full w-full object-cover object-top" />
-                      : <Clapperboard className="size-8 text-muted-foreground" />}
+                      ? <img src={mediaUrl(v.thumb)} alt="" className="absolute inset-0 h-full w-full object-cover object-top" />
+                      : (
+                        <div className="flex h-full w-full items-center justify-center">
+                          <Clapperboard className="size-8 text-muted-foreground" />
+                        </div>
+                      )}
                   </div>
-                  <div className="space-y-1 p-2.5">
+                  <div className="flex flex-1 flex-col justify-between gap-1 p-2.5">
                     <p className="truncate text-sm font-semibold">{v.title}</p>
                     <div className="flex items-center justify-between gap-2">
-                      <p className="truncate text-xs text-muted-foreground">{v.ready}/{v.total} cảnh · {seconds(v.frames)}</p>
-                      {v.last ? <Badge variant={STATUS[v.last.status][1]}>{STATUS[v.last.status][0]}</Badge> : <Badge variant="outline">Chưa xuất</Badge>}
+                      <p className="min-w-0 truncate text-xs text-muted-foreground">{v.ready}/{v.total} cảnh · {seconds(v.frames)}</p>
+                      {v.last
+                        ? <Badge className="shrink-0" variant={STATUS[v.last.status][1]}>{STATUS[v.last.status][0]}</Badge>
+                        : <Badge className="shrink-0" variant="outline">Chưa xuất</Badge>}
                     </div>
                   </div>
                 </Card>
