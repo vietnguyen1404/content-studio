@@ -28,7 +28,7 @@ export function ScriptCard({ projectId, videoId, channel, draft, aiConnected, ch
   projectId: string; videoId: string; channel: string; draft: Draft; aiConnected: boolean; characters: Char[]; products: Prod[]; assets: Record<string, Asset>;
   onChange: (p: Partial<Draft>) => void; onTitle: (t: string) => void; getDraft: () => Draft;
 }) {
-  const [seconds, setSeconds] = useState(() => (draft.style === 'looks' ? 10 : draft.style === 'showcase' ? 12 : 30));
+  const [seconds, setSeconds] = useState(() => (isFixedTiming(draft.style) ? 10 : 30));
   const [writing, setWriting] = useState(false);
   const [confirm, setConfirm] = useState<null | (() => void)>(null);
   const [pasted, setPasted] = useState('');
@@ -89,9 +89,8 @@ export function ScriptCard({ projectId, videoId, channel, draft, aiConnected, ch
             <Select value={draft.style} onValueChange={(v) => {
               const next = v as Style;
               onChange({ style: next });
-              if (next === 'looks') setSeconds(10);
-              else if (next === 'showcase') setSeconds(12);
-              else if (!isFixedTiming(next) && !LENGTHS.includes(seconds)) setSeconds(30);
+              if (isFixedTiming(next)) setSeconds(10);
+              else if (!LENGTHS.includes(seconds)) setSeconds(30);
             }}>
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>{STYLES.map((s) => <SelectItem key={s} value={s}>{STYLE_LABELS[s]}</SelectItem>)}</SelectContent>
@@ -118,7 +117,7 @@ export function ScriptCard({ projectId, videoId, channel, draft, aiConnected, ch
             <Label>Độ dài</Label>
             {draft.style === 'showcase' ? (
               <div className="flex h-9 items-center rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground">
-                Cố định 4 cảnh · khoảng 12 giây
+                Cố định 3 cảnh Flow · khoảng 14 giây
               </div>
             ) : draft.style === 'looks' ? (
               <div className="flex h-9 items-center rounded-md border bg-muted/50 px-3 text-sm text-muted-foreground">

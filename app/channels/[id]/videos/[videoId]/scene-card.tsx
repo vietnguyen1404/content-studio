@@ -18,7 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { Asset } from '@/lib/db';
 import { FIT_LABELS, FITS, FPS, isFixedTiming, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type RefOutfitMode, type Scene, type Style } from '@/lib/draft';
 import type { OutfitImageItem } from '@/lib/outfit-query';
-import { flowSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, outfitSearchUrls } from '@/lib/script';
+import { buildHookVideoPrompt, detectHookMotion, flowSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, HOOK_MOTION_PRESETS, type HookMotionId, outfitSearchUrls } from '@/lib/script';
 import { cn } from '@/lib/utils';
 import type { Char, Prod } from './editor';
 import { OutfitPickerDialog } from './outfit-picker';
@@ -44,6 +44,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
   const [refBusy, setRefBusy] = useState(false);
   const [refOver, setRefOver] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [showSubText, setShowSubText] = useState(false);
   const pick = useRef<HTMLInputElement>(null);
   const pickRef = useRef<HTMLInputElement>(null);
 
@@ -101,7 +102,8 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
   ].map((id) => assets[id]).filter(Boolean);
   const hasPrompts = !!scene.videoPrompt;
   const isContentLook = fixed && !isRealPhoto && scene.purpose === 'content';
-  const showTryOn = fixed && !isRealPhoto && scene.purpose !== 'product' && (isContentLook || (scene.showsProduct && !!primaryProduct));
+  const isPureHomeHook = fixed && !isRealPhoto && scene.purpose === 'hook' && (style === 'showcase' || !scene.showsProduct);
+  const showTryOn = fixed && !isRealPhoto && scene.purpose !== 'product' && (isContentLook || (!isPureHomeHook && scene.showsProduct && !!primaryProduct));
   const baseAsset = scene.purpose === 'hook' ? (homeAsset ?? masterAsset) : masterAsset;
   const useTransfer = isContentLook && !!refOutfitAsset;
   const refMode: RefOutfitMode = scene.refOutfitMode ?? 'shop';
@@ -228,6 +230,25 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                   })}
                 </div>
               )}
+              {fixed && scene.purpose === 'hook' && sec >= 3.5 && (
+                showSubText || scene.subText ? (
+                  <div className="flex items-center gap-1.5 pt-1">
+                    <Input id={`scene-subtext-${scene.id}`} value={scene.subText} maxLength={120} className="h-7 flex-1 text-xs"
+                      placeholder="Chữ bồi nửa sau hook (~1,8s, không bắt buộc). VD: Đúng, nhưng chưa đủ"
+                      onChange={(e) => onChange({ subText: e.target.value })} />
+                    <Button type="button" variant="ghost" size="icon-sm" aria-label="Bỏ chữ bồi"
+                      className="size-7 shrink-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => { onChange({ subText: '' }); setShowSubText(false); }}>
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                ) : (
+                  <button type="button" onClick={() => setShowSubText(true)}
+                    className="pt-0.5 text-[11px] text-muted-foreground underline-offset-2 hover:text-foreground hover:underline">
+                    + Thêm chữ bồi nửa sau hook (không bắt buộc)
+                  </button>
+                )
+              )}
             </div>
             {fixed && scene.purpose === 'content' && (
               <div className="space-y-1">
@@ -294,7 +315,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                 {isRealPhoto ? 'Hoặc tạo clip cảnh này ở Google Flow (không bắt buộc)' : 'Tạo clip cho cảnh này ở Google Flow'}
               </summary>
               <div className="space-y-4 px-3 pb-3">
-                {fixed && !isRealPhoto && scene.purpose === 'hook' && !scene.showsProduct && (
+                {isPureHomeHook && (
                   <div className="space-y-1.5 rounded-md border bg-background/70 p-2.5">
                     <p className="text-xs font-medium">1. Ảnh khung đầu (Start Frame) — dùng lại ảnh ở nhà, không cần ghép đồ</p>
                     {homeAsset ? (
@@ -504,12 +525,58 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                   </div>
                 )}
 
+                {fixed && scene.purpose === 'hook' && !isRealPhoto && (() => {
+                  const activeHook = scene.hookMotion ?? detectHookMotion(scene.videoPrompt);
+                  const visiblePresets = HOOK_MOTION_PRESETS.filter((p) => !p.looksOnly || style === 'looks');
+                  const activePreset = visiblePresets.find((p) => p.id === activeHook);
+                  return (
+                    <div className="space-y-1.5 rounded-md border bg-background/70 p-2.5">
+                      <p className="text-xs font-medium">Kiểu diễn mở đầu toàn thân (khóa mặt nhìn thẳng camera)</p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {visiblePresets.map((p) => {
+                          const active = activeHook === p.id;
+                          return (
+                            <Tooltip key={p.id}>
+                              <TooltipTrigger asChild>
+                                <Button type="button" variant={active ? 'default' : 'outline'} size="sm" aria-pressed={active}
+                                  className="h-7 px-2.5 text-xs"
+                                  onClick={() => {
+                                    const prompt = buildHookVideoPrompt(p.id as HookMotionId, {
+                                      style,
+                                      setting,
+                                      productName: primaryProduct?.name,
+                                      stylingNote: scene.stylingNote,
+                                      seconds: sec,
+                                    });
+                                    onChange({ videoPrompt: prompt, hookMotion: p.id });
+                                    toast.success(`Đã đổi cảnh mở đầu sang kiểu "${p.label}".`);
+                                  }}>
+                                  {p.label}{' '}
+                                  <span className={cn('text-[10px]', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
+                                    ({p.source})
+                                  </span>
+                                </Button>
+                              </TooltipTrigger>
+                              <TooltipContent>{p.hint}</TooltipContent>
+                            </Tooltip>
+                          );
+                        })}
+                      </div>
+                      {activePreset && (
+                        <p className="text-[11px] text-muted-foreground">
+                          Đang chọn: <span className="font-medium text-foreground">{activePreset.label}</span> — {activePreset.hint}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
+
                 <PromptBlock label={`${fixed || refs.length ? 2 : 1}. Prompt video${fixed ? ' (chế độ Frames to Video)' : ''}`} note={[
                   !asset && (fixed && sec < flowSeconds(sec)
-                    ? `Trong Flow chọn clip ${flowSeconds(sec)} giây — app tự lấy đoạn giữa đang nhảy mượt (${seconds(scene.durationFrames)}) để chuyển cảnh không bị khựng.`
+                    ? `Trong Flow chọn clip ${flowSeconds(sec)} giây — app tự lấy đoạn mượt (${seconds(scene.durationFrames)}) khớp đúng pha chốt chuyển cảnh.`
                     : `Trong Flow chọn độ dài clip ${flowSeconds(sec)} giây (cảnh này cần ${seconds(scene.durationFrames)}).`),
-                  character?.inFlow && scene.purpose !== 'product' && `Chọn nhân vật ${character.name} đã cài trong Flow.`,
-                  'Khi copy, app tự thêm khóa góc máy, tỉ lệ 9:16' + (scene.showsProduct && products.length > 0 ? ' và giữ nguyên chi tiết sản phẩm.' : '.'),
+                  character?.inFlow && scene.purpose !== 'product' && `Chọn nhân vật ${character.name} đã cài trong Flow (kèm Start Frame để khóa chặt khuôn mặt khi quay toàn thân).`,
+                  'Khi copy, app tự thêm khóa góc máy toàn thân, khóa hướng mặt, tỉ lệ 9:16' + (!isPureHomeHook && scene.showsProduct && products.length > 0 ? ' và giữ nguyên chi tiết sản phẩm.' : '.'),
                   'Tạo xong, tải clip về rồi thả vào ô bên trái.',
                 ].filter(Boolean).join(' ')}
                   value={scene.videoPrompt} onChange={(v) => onChange({ videoPrompt: v })}

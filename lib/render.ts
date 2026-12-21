@@ -5,6 +5,7 @@ import path from 'node:path';
 import { DATA_DIR, type Asset, asset as getAsset, render as getRender, updateRender, video as getVideo } from './db';
 import { type Draft, DraftSchema, FPS, type Fit, highlightColorFor, isFixedTiming, type Motion, type Scene, type Style, type TextClip, type TextStyle, totalFrames } from './draft';
 import { ffmpeg, probe, UserError } from './media';
+import { canRenderColorTextPng, hasEmojiOrIcon, renderTextPngs } from './text-png';
 
 const W = 1080, H = 1920;
 const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
@@ -119,15 +120,48 @@ export async function burnTextOnVideo(baseMp4: string, clips: TextClip[], outMp4
   mkdirSync(jobDir, { recursive: true });
   mkdirSync(path.dirname(outMp4), { recursive: true });
   try {
-    writeFileSync(path.join(jobDir, 'timeline.ass'), buildTimelineAss(active));
-    const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
-    if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
-    await ffmpeg([
-      '-i', baseMp4,
-      '-vf', `ass=timeline.ass:fontsdir=${fonts},format=yuv420p`,
-      '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
-      '-c:a', 'copy', '-movflags', '+faststart', outMp4,
-    ], { cwd: jobDir });
+    const useColorPng = canRenderColorTextPng();
+    const pngClips = useColorPng ? active.filter((c) => hasEmojiOrIcon(c.text)) : [];
+    const assClips = useColorPng ? active.filter((c) => !hasEmojiOrIcon(c.text)) : active;
+
+    let args: string[];
+    if (pngClips.length === 0) {
+      writeFileSync(path.join(jobDir, 'timeline.ass'), buildTimelineAss(active));
+      const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
+      if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
+      args = [
+        '-i', baseMp4,
+        '-vf', `ass=timeline.ass:fontsdir=${fonts},format=yuv420p`,
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
+        '-c:a', 'copy', '-movflags', '+faststart', outMp4,
+      ];
+    } else {
+      const pngPaths = await renderTextPngs(pngClips, FONTS_DIR, jobDir, { width: W, height: H });
+      const inputs = ['-i', baseMp4, ...pngPaths.flatMap((p) => ['-i', p])];
+      const steps: string[] = [];
+      let cur = '0:v';
+      if (assClips.length > 0) {
+        writeFileSync(path.join(jobDir, 'timeline.ass'), buildTimelineAss(assClips));
+        const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
+        if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
+        steps.push(`[0:v]ass=timeline.ass:fontsdir=${fonts}[vass]`);
+        cur = 'vass';
+      }
+      pngClips.forEach((c, i) => {
+        const next = `vo${i}`;
+        steps.push(`[${cur}][${i + 1}:v]overlay=0:0:eof_action=repeat:enable='gte(n,${c.startFrame})*lt(n,${c.endFrame})'[${next}]`);
+        cur = next;
+      });
+      steps.push(`[${cur}]format=yuv420p[vout]`);
+      args = [
+        ...inputs,
+        '-filter_complex', steps.join(';'),
+        '-map', '[vout]', '-map', '0:a?',
+        '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
+        '-c:a', 'copy', '-movflags', '+faststart', outMp4,
+      ];
+    }
+    await ffmpeg(args, { cwd: jobDir });
     const info = await probe(outMp4);
     const v = info.streams.find((s) => s.codec_type === 'video');
     if (v?.codec_name !== 'h264' || v.width !== W || v.height !== H) {

@@ -1,29 +1,30 @@
 // Kịch bản do AI viết: lệnh gửi đi, khuôn kết quả, cách đọc kết quả, prompt ghép đồ thật (Try-On) và prompt video cho Google Flow.
 // Dùng chung cho giao diện (copy/dán) và server (gọi Gemini), nên không import module của Node.
 import { z } from 'zod';
-import { blankScene, type Draft, FPS, isFixedTiming, MEDIA_SOURCES, PURPOSES, type RefOutfitMode, type Scene, type Style } from './draft';
+import { blankScene, type Draft, FPS, type HookMotionId, isFixedTiming, MEDIA_SOURCES, PURPOSES, type RefOutfitMode, type Scene, type Style } from './draft';
 import { cleanProductKeyword } from './outfit-query';
 import { buildTextClips } from './overlay';
 
-// Bối cảnh mặc định cho kiểu đổi đồ/showcase: góc phòng tối giản, ánh sáng trung tính để không sai lệch màu quần áo thật.
+// Bối cảnh mặc định cho kiểu đổi đồ/showcase: góc phòng tối giản sáng thoáng, ánh sáng ban ngày trung tính để da trắng sáng mịn và không sai lệch màu quần áo thật.
 const DEFAULT_ROOM_VI =
-  'góc phòng tối giản: tường xám nhạt sơn mờ trơn, thảm xám đậm, gương đứng khung gỗ nghiêng nhẹ bên mép trái, ánh sáng mềm phẳng từ phía trước (không ám vàng, không bóng gắt)';
+  'góc phòng tối giản sáng thoáng: tường trắng kem sơn mờ trơn, sàn gỗ sồi nhạt sáng, gương đứng khung gỗ sáng nghiêng nhẹ bên mép trái, ánh sáng ban ngày tự nhiên sáng đều rạng rỡ từ cửa sổ phía trước-trái (cân bằng trắng trung tính chuẩn màu quần áo, không tối mờ, không ám vàng, không bóng gắt)';
 export const DEFAULT_ROOM_EN =
-  'minimalist room corner with a plain smooth matte light-grey wall, dark grey low-pile carpet floor, a wooden-frame full-length mirror leaning slightly against the left wall edge, and soft even neutral front lighting (no warm cast, no harsh shadows)';
+  'bright, airy minimalist room corner with a crisp smooth matte pure-white/soft-ivory wall, very light pale-oak wood floor, a slim light-wood full-length mirror leaning slightly against the left wall edge, and bright cool-neutral diffused natural daylight from a large front-left window (clean high-key luminous exposure, neutral white balance for accurate garment colors, no dim areas, no yellow cast, no harsh shadows)';
 const HOME_OUTFIT_EN = 'loose pastel pink floral pajama shorts set, clear round glasses, a pink hair roller in her bangs, black slide sandals';
 
 // ---- Nhịp cắt (giây) theo lưới phách nhạc remix ~128 BPM (1 phách ≈ 0,46s). ----
 // Kiểu đổi đồ: cảnh 1 (hook) dài 3,7s (~8 phách build-up) để kịp đọc trọn hook và nén kỳ vọng trước cú drop;
 // sau khi drop, các look cắt nhanh đều 1,8s/look (~4 phách/look) để xả dồn dập ép xem lại/lưu; 1,5s cuối hiện hộp CTA.
 export const LOOKS_TIMING = { hook: 3.7, firstLook: 1.8, look: 1.8, product: 2 } as const;
-export const SHOWCASE_TIMING = { hook: 2.5, content: 3, product: 2.5 } as const;
+// Kiểu showcase 1 set (3 clip AI Flow): 3,5s hook + 4,5s chính diện + 6,0s nghiêng nhẹ & CTA (4,5s + 1,5s) = 14,0s (không tốn thêm clip Flow).
+export const SHOWCASE_TIMING = { hook: 3.5, content: 4.5, product: 2.5 } as const;
 export const CTA_SEC = 1.5;
 const MIN_LOOKS = 3, MAX_LOOKS = 3;
 /** Số outfit cố định của kiểu looks: 3 outfit (3,7 + 3×1,8 + 1,5 = 10,6 giây — chỉ tốn 4 clip Google Flow: 1 hook + 3 outfit). */
 export const lookCountFor = (seconds: number) =>
   Math.min(MAX_LOOKS, Math.max(MIN_LOOKS, Math.round((seconds - LOOKS_TIMING.hook - CTA_SEC - (LOOKS_TIMING.firstLook - LOOKS_TIMING.look)) / LOOKS_TIMING.look)));
 const looksTotal = (n: number) => LOOKS_TIMING.hook + LOOKS_TIMING.firstLook + (n - 1) * LOOKS_TIMING.look + CTA_SEC;
-const SHOWCASE_TOTAL = SHOWCASE_TIMING.hook + 2 * SHOWCASE_TIMING.content + SHOWCASE_TIMING.product + CTA_SEC;
+const SHOWCASE_TOTAL = SHOWCASE_TIMING.hook + 2 * SHOWCASE_TIMING.content + CTA_SEC;
 
 // ---- Hook theo các nhóm tâm lý mạnh (rút từ phân tích kênh viral & hành vi lưu/bình luận). ----
 const HOOKS = {
@@ -68,7 +69,7 @@ const STYLE_FORMAT: Record<Style, string> = {
   vlog: 'Daily vlog: nhân vật luôn đang làm dở một việc thường ngày (chọn đồ trước gương, cài nút, xắn tay áo, pha cà phê, khoác túi ra cửa), cử động tự nhiên. Góc máy: cầm tay hơi rung nhẹ, góc gương, hoặc góc nghiêng như bạn bè quay giúp. Nhịp gọn, chân thật.',
   walk: 'Dạo phố mặc gì: nhân vật mặc trọn bộ đồ ở bối cảnh đã chọn và luôn đang làm một việc của người đi chơi thật: kéo lại áo khoác, xắn tay áo, đeo kính râm, chỉnh quai túi, giơ điện thoại chụp cảnh, xem lại ảnh vừa chụp, bước qua bậc đá. Ánh nhìn hướng vào việc đang làm hoặc cảnh vật; nhìn vào ống kính nhiều nhất một lần, ngắn, ở cảnh cuối. Góc máy: ngang tầm ngực như bạn đi cùng quay giúp; toàn thân để thấy trọn bộ đồ cạnh màu nền của nơi đó, xen cận tay chạm vải để thấy họa tiết và chất liệu. Nhịp vừa, tự nhiên.',
   looks: 'Biến hình nhiều look quanh MỘT món chính: nhân vật dùng vũ đạo tối giản tại chỗ (Micro-Choreography) kết hợp tạo dáng lookbook ngay tại tâm khung hình trước góc phòng tối giản, mỗi cảnh mặc một bộ khác nhau (đổi cả tóc, kính, mũ, túi, giày cho đồng bộ). Góc máy: điện thoại trên chân máy, đứng yên, chính diện, toàn thân từ đầu tới giày, giống hệt nhau ở mọi cảnh để khi cắt theo beat trông như biến hình tức thì. Đôi chân gần như đứng cố định một chỗ (Anchor Feet), mỗi look chỉ làm ĐÚNG MỘT động tác tay ngắn hoặc dáng lookbook gọn khớp vibe bộ đồ + nhún gối/nghiêng đầu rất nhẹ và biểu cảm có hồn — CẤM nhảy biên độ lớn, đánh vai/lắc hông mạnh hay bước nhún qua lại gây lố; luôn giữ mặt trước thân áo thoáng để thấy rõ phom đồ. Nhịp nhanh hơn tốc độ ngắm kỹ để người xem phải tạm dừng hoặc xem lại.',
-  showcase: 'Showcase MỘT set đồ / MỘT brand: nhân vật đứng giữa góc phòng tối giản, máy trên chân máy khóa cứng, chính diện, toàn thân. Không đổi đồ (trừ cảnh hook còn mặc đồ ở nhà). Mục đích vừa giữ vẻ tươi vui tự nhiên theo nhịp nhạc, vừa cho người mua online thấy rõ form trước, form nghiêng/sau và chất liệu thật để hết sợ "lên hình đẹp nhưng vải xấu". Giảm nhảy mạnh, ưu tiên chuỗi tạo dáng lookbook sống động (Dynamic Posing), xoay người chậm mượt và chạm/vuốt nhẹ vải để không làm mờ hay che mất phom đồ.',
+  showcase: 'Showcase MỘT set đồ / MỘT brand (100% clip AI, không dùng ảnh/clip quay thật): nhân vật đứng giữa góc phòng tối giản, máy trên chân máy khóa cứng, chính diện, toàn thân. Cảnh hook (cảnh 1) mặc nguyên bộ đồ ngủ ở nhà (chưa mặc set sản phẩm) để tạo cú biến hình rõ rệt sang trọn bộ set ở cảnh 2; từ cảnh 2 trở đi giữ nguyên một set đồ đó tới hết. Mục đích vừa giữ vẻ tươi vui tự nhiên theo nhịp nhạc, vừa cho người mua online thấy rõ form mặt trước, độ rủ và form nghiêng/sau của set đồ. Giảm nhảy mạnh, ưu tiên chuỗi tạo dáng lookbook sống động (Dynamic Posing) và xoay người chậm mượt để không làm mờ hay che mất phom đồ.',
 };
 
 // Khung câu chuyện cho từng kiểu video: lý do để người xem ở lại tới cảnh cuối.
@@ -77,7 +78,7 @@ const STYLE_STORY: Record<Style, string> = {
   vlog: 'Bốn nhịp: (1) vấn đề: câu hỏi hoặc tình huống ở cảnh 1; (2) thử và loại: một hoặc hai phương án bị loại, mỗi phương án kèm một lý do ngắn trên màn hình ("Bộ này: quá lố"); (3) chốt: outfit được chọn, thấy trọn bộ; (4) kết bằng công thức phối.',
   walk: 'Ba nhịp: (1) cảnh 1 cho thấy ngay kết quả: trọn bộ đồ nổi bật trên nền đặc trưng nhất của nơi đó; (2) mỗi cảnh giữa là MỘT mẹo nhìn thấy được trên hình, ví dụ màu đồ nổi trên màu tường, giày đế bằng cho đường đá, lớp khoác mỏng để vào chùa, túi nhỏ đeo chéo khi đi bộ cả ngày; (3) cảnh cuối là công thức phối. Mỗi cảnh một việc và một góc khác của cùng nơi đó, không lặp lại cảnh chỉ đi bộ.',
   looks: 'Ba nhịp: (1) cảnh 1 là hook "ở nhà → lên đồ": nhân vật mặc thẳng món chính ghép lôi thôi với đồ ngủ (nếu món chính là áo thì mặc với quần đùi ngủ; là quần/váy thì mặc với áo ngủ; kèm kính cận, lô cuốn mái, dép lê — KHÔNG cầm hay giơ trên móc); (2) mỗi cảnh giữa là một look hoàn chỉnh giữ nguyên món chính, đổi quần/váy, giày, túi, tóc và phụ kiện; (3) tùy chọn 1 cảnh cận chất vải/đường may/nút áo ("product") để tăng độ tin khi bán hàng. App tự giữ look cuối thêm 1,5 giây để hiện câu mời bình luận.',
-  showcase: 'Bốn cảnh: (1) hook "ở nhà → lên đồ": nhân vật mặc sẵn món/set chính nhưng còn chưa sửa soạn (đeo kính cận, kẹp lô cuốn mái, đi dép lê; nếu chỉ là áo hoặc quần/váy thì ghép với quần/áo ngủ hoa nhí — KHÔNG cầm trên móc), nhún nhẹ tại chỗ chờ nhạc drop với biểu cảm lém lỉnh; (2) lột xác hoàn toàn (tháo lô, tháo kính, lên tóc/giày/túi/phụ kiện), tạo dáng lookbook sống động chính diện toàn thân kết hợp nhún nhịp rất nhẹ để khoe trọn phom mặt trước; (3) xoay người chậm, mượt tại chỗ sang nghiêng 3/4, ngoái lại cười nhìn máy rồi xoay nhẹ về để thấy form nghiêng/sau (chỉ quay hẳn lưng khi visualSpec có tả mặt sau); (4) cận chất vải / cúc / cạp / họa tiết thật. App tự giữ cảnh cuối thêm 1,5 giây để hiện câu mời bình luận.',
+  showcase: 'Ba cảnh (100% clip AI từ Google Flow, không có cảnh cận ảnh/clip quay thật): (1) hook "ở nhà → lên đồ": nhân vật mặc nguyên bộ đồ ngủ ở nhà (bộ đồ ngủ hoa nhí pastel, kính cận, lô cuốn mái, dép lê — CHƯA mặc hay cầm set sản phẩm, dùng thẳng ảnh ở nhà có sẵn để giữ trọn cú biến hình sang cả set đồ), diễn mở màn toàn thân sống động (vẫy chào nhịp / quạt tay / mở màn bung tay) với mặt luôn hướng chính diện chờ nhạc drop; (2) biến hình hoàn toàn sang trọn set đồ chính (tháo lô, tháo kính, lên trọn set + tóc/giày/túi/phụ kiện), tạo dáng lookbook sống động chính diện toàn thân kết hợp nhún nhịp rất nhẹ để khoe trọn phom mặt trước; (3) xoay nhẹ thân và hông tại chỗ khoảng 20–25° (đầu và khuôn mặt VẪN giữ hướng gần như chính diện về phía ống kính, TUYỆT ĐỐI không xoay lưng hay nghiêng 3/4 ngoái đầu để giữ chuẩn khuôn mặt nhân vật), tay khẽ chạm cạp quần/tà váy để khoe độ rủ và phom nghiêng rồi quay nhẹ về chính diện. App tự giữ cảnh cuối thêm 1,5 giây để hiện câu mời bình luận.',
 };
 
 // Kiểu dạo phố: video khoe ngoại hình nhân vật kéo người xem nam rồi mất họ sau 3 giây,
@@ -87,7 +88,15 @@ const WALK_GOAL = `MỤC TIÊU: người xem chính là phụ nữ 25–34 đang
 HOOK (cảnh 1): ngay khung hình đầu đã thấy trọn bộ đồ trên nền đặc trưng nhất của nơi chốn, nhân vật đang làm dở một việc; trong 2 giây đầu phải có một thay đổi nhìn thấy được (vạt áo khoác bay khi được kéo lại, máy lia từ cảnh vật sang trọn bộ đồ). Chữ nói với người đang chuẩn bị đi, gắn nơi chốn với chuyện mặc, không nhắc tên sản phẩm. Chọn MỘT kiểu: lời khuyên ngược ("Đừng mặc đồ tối đi Hội An"), lợi ích cụ thể ("Mặc gì để ảnh Hội An nào cũng đẹp?"), con số về mẹo ("3 mẹo mặc đẹp ở phố cổ"). Không khen ngoại hình nhân vật, không dùng "nàng thơ", "gái xinh", "POV"; không bịa phản ứng của người khác ("ai cũng hỏi link").`;
 const WALK_RULES = '9. Riêng kiểu dạo phố: mỗi cảnh giữa có onScreenText là một mẹo tối đa 10 từ, khớp với điều thấy trên hình ("Tường vàng: chọn đồ màu pastel"). Sản phẩm chỉ là thứ nhân vật đang mặc. videoPrompt tả nơi chốn bằng đặc điểm nhìn thấy được (màu tường, mái ngói, đèn lồng, hàng cây, mặt hồ), không có biển hiệu, logo hay chữ; không có người khác ở gần nhân vật; nhân vật luôn đang làm một việc, không đứng tạo dáng, không vuốt tóc hay ưỡn người nhìn máy; máy ngang tầm ngực, không góc thấp, không quay chậm khoe dáng, không cận vào chân hay thân người; ít nhất một cảnh cận tay chạm vải cho thấy rõ họa tiết và chất liệu; cỡ cảnh xen kẽ toàn thân, trung cảnh và cận.';
 
-const HOOK_SHARED = `Nhân vật chưa sửa soạn ở cảnh 1: MẶC SẴN món/set chính ngay trên người nhưng còn lôi thôi (kính cận, lô cuốn tóc mái, dép lê; nếu món chính là áo thì ghép với quần đùi ngủ hoa nhí, là quần/váy thì ghép với áo ngủ/áo thun ở nhà — KHÔNG cầm hay giơ đồ trên móc), biểu cảm lém lỉnh tự nhiên, đứng cố định một chỗ nhún nhẹ theo nhịp nhạc build-up ngay từ khung hình đầu (đầu gối nhún nhẹ, vai nghiêng trái–phải mềm mại, kèm 1 cử chỉ tay gọn như xoay cổ tay/mở lòng bàn tay — KHÔNG đứng đơ, KHÔNG giữ tay dính trên gọng kính suốt cảnh, và CẤM nhảy giật cục hay lắc hông/vai quá lố), và ở nửa giây cuối chốt bằng một động tác dẫn chuyển cảnh gọn (bắt chéo nhẹ hai cổ tay trước eo rồi mở thoáng ra hai bên, hoặc nghiêng đầu nháy mắt kèm nhún nhẹ đúng nhịp drop). Hình ảnh "ở nhà lôi thôi nhưng vẫn mặc sẵn món đồ đó nhún nhịp duyên dáng suốt ~3,7 giây build-up" vừa đủ thời gian đọc trọn chữ hook, vừa nén tò mò để bung nổ tương phản khi nhạc drop sang loạt look phía sau.`;
+const HOOK_MOTIONS_MENU = `CHỌN ĐÚNG MỘT kiểu diễn mở đầu toàn thân (tất cả đều giữ chân gần như cố định ở tâm khung và giữ đầu/khuôn mặt hướng thẳng ống kính ≤ 15° để khóa chặt khuôn mặt nhân vật, CẤM lặp mãi 1 kiểu cho mọi video):
+  (1) Quạt tay / Lướt sóng (hợp áo thun, cardigan, set trẻ trung): 0–1s nhún gối có lực rõ nhịp + đưa tay ngang ngực lật cổ tay/quạt tay lướt sóng theo beat; 1–2,5s lắc nhẹ hông & vai cười lém lỉnh; pha chốt trước drop dang rộng 2 tay sang hai bên + nháy mắt.
+  (2) Mở màn bung tay vươn lên (hợp đồ thanh lịch, lễ Tết, Showcase): 0–1,2s nhún nhẹ tinh nghịch, nghiêng đầu ra vẻ phân vân (1 ngón tay chạm nhẹ má/cằm); 1,2–2,4s bắt chéo nhẹ hai cổ tay trước bụng dưới/eo lấy đà theo nhịp trống dồn; pha chốt bung rộng hai tay vươn thoáng lên cao sang hai bên + cười rạng rỡ.
+  (3) Nhún vai & đá nhẹ gót lấy đà (hợp đồ có quai/vạt/phụ kiện hoặc vibe nhí nhảnh): 0–1,2s nhún vai nghiêng đầu trái–phải theo beat, đầu ngón tay khẽ chạm vai/vạt áo; 1,2–2,4s thu tay gọn về hông nhún gối lấy đà; pha chốt co đá nhẹ 1 gót chân lên phía sau/bên + nháy mắt dứt khoát (chân trụ giữ yên).
+  (4) Tương tác phom đồ đang mặc (chỉ dùng cho kiểu looks khi món chính là váy xòe/vải rủ hoặc áo tay dài/rộng): 0–1,2s nếu là váy thì hai tay khẽ cầm 2 mép tà váy lắc hông cho tà váy tung xòe (mặt VẪN hướng thẳng, KHÔNG xoay 360°), nếu là áo tay dài thì vung nhẹ 2 ống tay theo nhịp; 1,2–2,4s thả tay uốn nhẹ cổ tay nhún nhịp; pha chốt nhún gối lấy đà mở lòng bàn tay sang hai bên cười tươi.
+  (5) Chào nhịp nhanh ngang mặt (rất hợp Showcase hoặc nhạc vào nhanh): 0–1s giơ 1 tay ngang mặt vẫy chào nhịp dứt khoát, tay kia duỗi nhẹ sang bên + cười tươi; 1–2,4s nhún vai nhịp nhàng tinh nghịch; pha chốt nghiêng đầu nháy mắt mở lòng bàn tay đón cú biến hình.`;
+
+const HOOK_LOOKS = `Nhân vật chưa sửa soạn ở cảnh 1: MẶC SẴN món chính ngay trên người nhưng còn lôi thôi (kính cận, lô cuốn tóc mái, dép lê; nếu món chính là áo thì ghép với quần đùi ngủ hoa nhí, là quần/váy thì ghép với áo ngủ/áo thun ở nhà — KHÔNG cầm hay giơ đồ trên móc), toàn thân từ đầu tới giày, biểu cảm lém lỉnh tự nhiên ngay từ khung hình đầu. ${HOOK_MOTIONS_MENU} Phải chia rõ mốc giây trong videoPrompt (0–1,2s mở màn gây chú ý → 1,2–2,6s nhún nhịp build-up → 2,6–3,5s chốt đà pre-drop) để cú chuyển cảnh sang Look 1 bùng nổ đúng phách nhạc.`;
+const HOOK_SHOWCASE = `Nhân vật chưa sửa soạn ở cảnh 1: mặc NGUYÊN BỘ đồ ở nhà (bộ đồ ngủ hoa nhí hồng pastel, kính cận, lô cuốn tóc mái, dép lê đen — CHƯA mặc và KHÔNG cầm set sản phẩm để giữ trọn cú biến hình từ ảnh ở nhà sang trọn set đồ ở cảnh 2; app dùng thẳng ảnh ở nhà có sẵn, không ghép đồ vào cảnh 1), toàn thân từ đầu tới giày, biểu cảm lém lỉnh tự nhiên ngay từ khung hình đầu. ${HOOK_MOTIONS_MENU} Cảnh hook showcase dài 3,5s (cắt từ clip Flow 4s): chia rõ mốc giây trong videoPrompt (0–1,2s mở màn gây chú ý → 1,2–2,5s nhún nhịp build-up → 2,5–3,5s chốt đà pre-drop) để đủ thời gian đọc trọn hook và bùng nổ cú biến hình sang trọn set đồ ở cảnh 2.`;
 
 // Kiểu đổi đồ nhiều look: kéo reach (lưu, xem lại, bình luận).
 const LOOKS_GOAL = `MỤC TIÊU: kéo reach, lượt LƯU và BÌNH LUẬN. Người đang lướt phải dừng ngay giây đầu vì thấy đúng nỗi ngại của mình, xem hết vì mỗi look cho thêm một cách phối có gu đáng lưu, và muốn bình luận ở cuối. Đây không phải quảng cáo lộ liễu. Món chính là sản phẩm đầu tiên trong mục SẢN PHẨM; không có sản phẩm thì bạn tự chọn một món cơ bản hợp chủ đề.
@@ -95,18 +104,18 @@ const LOOKS_GOAL = `MỤC TIÊU: kéo reach, lượt LƯU và BÌNH LUẬN. Ngư
 HOOK (cảnh 1): gắn với MỘT nỗi ngại thật của chính món đồ hoặc MỘT dịp cụ thể (CHỦ ĐỀ có nêu dịp thì dùng đúng dịp đó; không nêu thì chọn dịp trong MÙA VỤ hoặc tình huống đời sống thật). Chọn MỘT kiểu:
 ${hookMenu(['pain', 'savings', 'myth', 'loop'])}
 Cấm câu chung chung kiểu "Đi làm cả tuần mặc gì?", "Cuối tuần đi cà phê mặc gì?", "Món này mặc được mấy kiểu?", "Món này phối với gì?". Chỉ được hỏi "mặc gì?" khi kèm ngách hoặc ràng buộc thật cụ thể.
-${HOOK_SHARED} Đặt showsProduct là true ở cảnh 1 (nhân vật mặc sẵn món chính ghép với đồ ở nhà). Lời đáp là look 1, hiện ra ngay ở cảnh 2 với đầy đủ trang phục, giày, tóc và phụ kiện.`;
+${HOOK_LOOKS} Đặt showsProduct là true ở cảnh 1 (nhân vật mặc sẵn món chính ghép với đồ ở nhà). Lời đáp là look 1, hiện ra ngay ở cảnh 2 với đầy đủ trang phục, giày, tóc và phụ kiện.`;
 
-// Kiểu showcase 1 set/brand: chốt đơn (tin vào form và chất liệu thật).
-const SHOWCASE_GOAL = `MỤC TIÊU: chốt đơn và kéo bình luận. Người xem đã quan tâm tới món này phải thấy rõ form trước, form nghiêng/sau và chất liệu thật, để hết sợ "lên hình đẹp nhưng vải xấu". Sản phẩm chính là sản phẩm đầu tiên trong mục SẢN PHẨM (thường là một set hoặc một món của MỘT brand); không có sản phẩm thì bạn tự chọn một set hợp chủ đề.
+// Kiểu showcase 1 set/brand: chốt đơn (100% video affiliate AI, không dùng ảnh/clip quay thật).
+const SHOWCASE_GOAL = `MỤC TIÊU: chốt đơn và kéo bình luận cho video affiliate AI. Người xem đã quan tâm tới set đồ này phải thấy rõ cú biến hình "ở nhà → lên đồ", form mặt trước, độ rủ và form nghiêng/sau để tin vào dáng mặc thật. Sản phẩm chính là sản phẩm đầu tiên trong mục SẢN PHẨM (thường là một set hoặc một món của MỘT brand); không có sản phẩm thì bạn tự chọn một set hợp chủ đề.
 
 HOOK (cảnh 1): ngách càng hẹp càng tốt (nỗi ngại thật về dáng/màu, vùng miền, thời tiết, dịp trong MÙA VỤ, phong thủy, hoặc dáng người nếu "Điểm được nói" có ghi). Chọn MỘT kiểu:
 ${hookMenu(['niche', 'pain', 'loop', 'myth'])}
 Không mở đầu bằng tên brand hay giá.
-${HOOK_SHARED} Đặt showsProduct là true ở cảnh 1.`;
+${HOOK_SHOWCASE} Đặt showsProduct là false ở cảnh 1 (cảnh 1 chỉ mặc nguyên bộ đồ ở nhà, chưa mặc set sản phẩm).`;
 
 const LOOKS_TEXT = 'các cảnh look ("content") ĐỂ TRỐNG chuỗi "" (không chèn chữ lên đầu từng look để khung hình sạch và người xem tập trung ngắm trọn bộ đồ — app đã tự gắn nhãn OOTD + LOOK N ở cạnh trái, kèm tag ngắn nếu video có trục chủ đề). Nếu có cảnh cuối "product", để trống "" hoặc ghi cực ngắn 2–4 từ về chi tiết vải/cúc thật có trong "Điểm được nói".';
-const SHOWCASE_TEXT = 'cảnh 2 và 3 ("content") ĐỂ TRỐNG chuỗi "" (chỉ giữ chữ hook ở đầu và nhãn OOTD/brand ở cạnh trái để khung hình thoáng sạch, không rối mắt); cảnh 4 ("product") để trống "" hoặc ghi cực ngắn 2–4 từ về chi tiết thật (cúc, đường may, họa tiết) có trong "Điểm được nói".';
+const SHOWCASE_TEXT = 'cảnh 2 và 3 ("content") ĐỂ TRỐNG chuỗi "" (chỉ giữ chữ hook ở đầu, nhãn OOTD/brand ở cạnh trái và câu mời bình luận ở 1,5 giây cuối để khung hình thoáng sạch, không rối mắt).';
 const fixedExtra = (speaker: string) => `tag: nhãn chủ đề tối đa 3 từ VIẾT HOA hiện cạnh hông cho từng cảnh "content", dùng khi video có một trục chủ đề rõ để người xem lướt vẫn hiểu logic phối (mùa: "XUÂN", "HẠ", "THU", "ĐÔNG"; dịp: "ĐI LÀM", "ĐI CHƠI", "TẾT"; chuyển mùa: "THU/ĐÔNG → TẾT"); không có trục thì để chuỗi rỗng. ctaText: tối đa 9 từ, hiện ở 1,5 giây cuối ngay trên video (vì đa số người xem không đọc caption), không emoji. ${commentTriggers(speaker)}`;
 
 const ACCESSORIES_SAFE = `Phụ kiện bắt buộc đủ 4 lớp chuẩn lookbook Pinterest / Seoul / Douyin (tôn outfit lên tầm stylist nhưng TUYỆT ĐỐI không che mặt trước món chính):
@@ -127,10 +136,15 @@ const STYLIST_SHOWCASE = `LUẬT STYLIST CAO CẤP (nâng tầm trọn bộ đ�
 - Không để outfit bị "trống": chọn giày, túi và phụ kiện có chất liệu đắt mắt (da bóng, da lộn, kim loại mảnh) lặp lại sắc độ của bộ đồ hoặc thêm 1 điểm nhấn màu tinh tế (tối đa 3 màu).
 - ${ACCESSORIES_SAFE}`;
 
-const SHARED_FRAME = 'mở đầu videoPrompt bằng CÙNG một đoạn giống nhau từng chữ: góc máy ("Phone on a tripod, locked off, straight on at chest height, full body from head to shoes, the woman centered"), bối cảnh (tường, thảm, gương, ánh sáng phẳng trung tính), và câu giữ nguyên trang phục ("Preserve exact garment colors, neckline, buttons, fabric texture, hemline length, and patterns from the starting frame with zero morphing").';
+const SHARED_FRAME = 'mở đầu videoPrompt bằng CÙNG một đoạn giống nhau từng chữ: góc máy ("Phone on a tripod, locked off, straight on at waist height with a level lens, full body from head to shoes filling ~80% of the vertical frame height with compact headroom above her head and shoes close to the bottom edge, the woman centered"), bối cảnh (tường trắng kem, sàn gỗ sồi sáng, gương khung gỗ nghiêng bên trái, ánh sáng ban ngày sáng đều trung tính), và câu giữ nguyên trang phục ("Preserve exact garment colors, neckline, buttons, fabric texture, hemline length, and patterns from the starting frame with zero morphing").';
 const PRODUCT_SHOT = 'Riêng cảnh "product": chuyển sang góc cận ngang ngực/eo (close-up vertical shot), nền trơn và ánh sáng trung tính giống cảnh trước, tay khẽ chạm/vuốt nhẹ bên rìa mặt vải mà không che cúc/logo/họa tiết chính.';
-const LOOKS_VIDEO = `Mỗi clip được tạo riêng bằng Frames to Video từ ảnh khung đầu đã ghép sẵn đồ thật (khi dựng, app sẽ tự cắt bỏ ~0,4s khởi động đầu của các clip look để vào thẳng nhịp mượt). Với cảnh "hook" và mọi cảnh "content" (look), ${SHARED_FRAME} Sau đoạn chung tả chuyển động **Micro-Choreography tối giản tại chỗ** (chân gần như cố định một chỗ — Anchor Feet, nhún gối/đổi trọng tâm rất nhẹ, CẤM nhảy biên độ lớn, CẤM step-touch qua lại, CẤM đánh vai/lắc hông mạnh gây lố): riêng cảnh "hook" (~3,7s build-up) nhún nhẹ tinh nghịch tại chỗ theo nhịp chờ drop rồi chốt 1 cử chỉ mở màn gọn ở 0,5s cuối (bắt chéo nhẹ hai cổ tay rồi mở thoáng ra hai bên, hoặc nghiêng đầu nháy mắt); mỗi cảnh "content" (look) CHỈ chọn **ĐÚNG MỘT** động tác đơn gọn khớp vibe bộ đồ + 1 điểm rơi biểu cảm (hai look liền nhau KHÔNG lặp động tác): (a) nữ tính/váy mềm: mở nhẹ hai bàn tay ngang eo hoặc 1 tay chạm nhẹ má/cằm + nghiêng đầu cười dịu; (b) tươi vui/năng động: 1 tay chống hông nhẹ + tay kia vẫy chào gọn ngang vai hoặc xoay cổ tay nhẹ + mỉm cười/nháy mắt; (c) cá tính/denim/blazer: đổi trọng tâm nhẹ sang 1 bên hông, 1 tay đút túi/chống hông + tay kia giơ ngón trỏ chỉ nhịp nhẹ hoặc làm dấu chữ V gọn + cười tự tin; (d) thanh lịch/có túi: nhún nhịp cực nhẹ, 1 tay đặt hờ lên quai túi bên hông, tay kia thả lỏng + nghiêng đầu cười tươi; (e) váy xòe/vải rủ: tay khẽ chạm/vén nhẹ mép tà váy kèm xoay hông nhẹ ~20° để thấy độ rủ. Giữ nhân vật ở đúng tâm khung hình (không đi lệch tâm, không xoay lưng 360 độ), TUYỆT ĐỐI không bắt chéo tay sát ngực hay che mặt trước món chính/hàng cúc/logo, máy khóa cứng không lia không zoom. ${PRODUCT_SHOT}`;
-const SHOWCASE_VIDEO = `Mỗi clip được tạo riêng bằng Frames to Video từ ảnh khung đầu đã ghép sẵn đồ thật. Với cảnh "hook" và hai cảnh "content", ${SHARED_FRAME} Sau đoạn chung tả chuyển động **tạo dáng lookbook sống động (Dynamic Posing) kết hợp nhún nhịp rất nhẹ** (chân gần như đứng cố định, CẤM nhảy mạnh hay lắc vai/đánh hông lố để khách ngắm trọn phom đồ): cảnh 1 (hook) nhún nhẹ tinh nghịch tại chỗ trong đồ ở nhà rồi chốt bằng cử chỉ mở nhẹ hai tay sang hai bên đón nhạc drop; cảnh 2 (chính diện) chuyển mượt giữa 2 dáng lookbook gọn tại chỗ (ví dụ đặt nhẹ 1 tay lên hông, nghiêng đầu cười dịu rồi thả tay chạm nhẹ quai túi/cạp quần, giữ nhịp nhún cực nhẹ) để khoe trọn phom mặt trước; cảnh 3 (nghiêng/sau) xoay người chậm và mượt tại chỗ sang góc nghiêng 3/4, tay khẽ chạm cạp quần/tà váy, ngoái đầu mỉm cười nhìn ống kính rồi xoay nhẹ về chính diện (không nhảy/lắc vai khi xoay). Giữ nhân vật ở tâm khung hình, tay thoáng ở hai bên không bắt chéo che mặt trước trang phục, máy khóa cứng không lia không zoom. ${PRODUCT_SHOT}`;
+const LOOKS_VIDEO = `Mỗi clip được tạo riêng bằng Frames to Video từ ảnh khung đầu đã ghép sẵn đồ thật (khi dựng, app sẽ tự cắt bỏ ~0,3–0,4s khởi động đầu để vào thẳng nhịp mượt). Với cảnh "hook" và mọi cảnh "content" (look), ${SHARED_FRAME} Luôn giữ đầu và khuôn mặt nhân vật hướng thẳng về phía ống kính suốt clip (chỉ nghiêng đầu nhẹ tối đa 10–15°, TUYỆT ĐỐI không xoay lưng 360° hay quay góc nghiêng 3/4 làm lệch khuôn mặt). Sau đoạn chung:
+- Riêng cảnh "hook" (~3,7s build-up): diễn sống động toàn thân tại chỗ theo ĐÚNG MỘT kiểu trong 5 kiểu mở đầu đã nêu (quạt tay lướt sóng, mở màn bung tay lên cao, nhún vai + đá nhẹ gót lấy đà, tương tác phom đồ đang mặc, hoặc chào nhịp nhanh), chia rõ mốc thời gian 0–1,2s (mở màn hút mắt) → 1,2–2,6s (build-up lém lỉnh) → 2,6–3,5s (pha chốt đà pre-drop rõ nét) để nối sang Look 1 mượt mà.
+- Mỗi cảnh "content" (look): dùng **Micro-Choreography tối giản tại chỗ** (chân gần như cố định một chỗ — Anchor Feet, nhún gối/đổi trọng tâm rất nhẹ, CẤM nhảy biên độ lớn, CẤM step-touch qua lại, CẤM đánh vai/lắc hông mạnh gây lố), CHỈ chọn **ĐÚNG MỘT** động tác đơn gọn khớp vibe bộ đồ + 1 điểm rơi biểu cảm (hai look liền nhau KHÔNG lặp động tác): (a) nữ tính/váy mềm: mở nhẹ hai bàn tay ngang eo hoặc 1 tay chạm nhẹ má/cằm + nghiêng đầu cười dịu; (b) tươi vui/năng động: 1 tay chống hông nhẹ + tay kia vẫy chào gọn ngang vai hoặc xoay cổ tay nhẹ + mỉm cười/nháy mắt; (c) cá tính/denim/blazer: đổi trọng tâm nhẹ sang 1 bên hông, 1 tay đút túi/chống hông + tay kia giơ ngón trỏ chỉ nhịp nhẹ hoặc làm dấu chữ V gọn + cười tự tin; (d) thanh lịch/có túi: nhún nhịp cực nhẹ, 1 tay đặt hờ lên quai túi bên hông, tay kia thả lỏng + nghiêng đầu cười tươi; (e) váy xòe/vải rủ: tay khẽ chạm/vén nhẹ mép tà váy kèm xoay hông nhẹ ~15–20° (mặt vẫn hướng camera) để thấy độ rủ. Giữ nhân vật ở đúng tâm khung hình, TUYỆT ĐỐI không bắt chéo tay sát ngực hay che mặt trước món chính/hàng cúc/logo, máy khóa cứng không lia không zoom. ${PRODUCT_SHOT}`;
+const SHOWCASE_VIDEO = `Mỗi clip được tạo riêng bằng Frames to Video từ ảnh khung đầu (cảnh 1 dùng thẳng ảnh ở nhà có sẵn; cảnh 2 và 3 dùng ảnh đã ghép sẵn trọn set đồ từ ảnh master). Với cả 3 cảnh (hook và hai cảnh content), ${SHARED_FRAME} Luôn giữ đầu và khuôn mặt nhân vật hướng thẳng về phía ống kính suốt clip (chỉ nghiêng đầu nhẹ tối đa 10–15°, TUYỆT ĐỐI không xoay lưng hay quay góc nghiêng 3/4 ngoái đầu để giữ chuẩn khuôn mặt nhân vật). Sau đoạn chung:
+- Cảnh 1 (hook, 3,5s cắt từ clip Flow 4s): mặc nguyên bộ đồ ngủ ở nhà (${HOME_OUTFIT_EN} — TUYỆT ĐỐI không nhắc tới set sản phẩm trong cảnh này), chọn ĐÚNG MỘT kiểu mở màn toàn thân sống động phù hợp nhất (quạt tay lướt sóng V4, mở màn bung tay vươn lên V5, nhún vai đá nhẹ gót V1, hoặc chào nhịp nhanh ngang mặt V7), chia rõ mốc thời gian 0–1,2s (gây chú ý) → 1,2–2,5s (nhún nhịp build-up) → 2,5–3,5s (chốt đà pre-drop đón biến hình).
+- Cảnh 2 (chính diện, 4,5s): đã biến hình sang trọn set đồ chính, tạo dáng lookbook liên hoàn sống động (Dynamic Posing) kết hợp nhún nhịp rất nhẹ tại chỗ, chuyển mượt qua 2–3 dáng gọn liên tiếp (ví dụ: đặt nhẹ 1 tay lên hông nghiêng đầu cười dịu → chạm nhẹ đầu ngón tay lên má/cằm nháy mắt nhẹ → thả tay chạm hờ quai túi bên hông) để người mua kịp ngắm trọn phom mặt trước; CẤM nhảy mạnh hay lắc vai/đánh hông lố.
+- Cảnh 3 (góc nghiêng nhẹ & độ rủ, 4,5s + 1,5s CTA = 6,0s): xoay nhẹ phần hông và vai tại chỗ khoảng 20–25° trong khi ĐẦU VÀ MẶT vẫn nhìn thẳng về phía ống kính (TUYỆT ĐỐI không quay nghiêng 3/4 ngoái đầu), một tay khẽ chạm cạp quần hoặc vuốt nhẹ bên rìa tà váy/vải áo để lộ độ rủ và form nghiêng, rồi xoay nhẹ thân về chính diện tạo dáng kết tươi tắn (xách túi lắc nhẹ hoặc giơ nhẹ tay mở thoáng hai bên) mỉm cười tươi tới hết clip. Giữ nhân vật ở tâm khung hình, tay thoáng ở hai bên không bắt chéo che mặt trước trang phục, máy khóa cứng không lia không zoom.`;
 
 export type CharacterInfo = {
   id: string; name: string; description: string; inFlow?: boolean;
@@ -157,6 +171,8 @@ export const ScriptSchema = z.object({
     purpose: z.enum(PURPOSES).catch('content'), // chỉ là nhãn hiển thị: giá trị lạ không đáng làm hỏng cả kịch bản
     seconds: z.number().min(1).max(10),
     onScreenText: z.string().max(150).catch(''),
+    /** Chữ bồi tùy chọn ở nửa sau cảnh Hook (không bắt buộc — mặc định rỗng). */
+    subText: z.string().max(120).optional().catch(''),
     videoPrompt: z.string().min(1).max(2000),
     showsProduct: z.boolean(),
     /** 'real_photo' dùng cho cảnh cận chất vải/chi tiết thật (thả ảnh/clip quay thật thay vì tạo bằng AI). */
@@ -176,7 +192,75 @@ export const ScriptSchema = z.object({
 });
 export type Script = z.infer<typeof ScriptSchema>;
 
-const FRAME_EN = 'Phone on a tripod, locked off, straight on at chest height, full body from head to shoes, the woman centered in a minimalist room corner with plain smooth matte light-grey wall, dark grey carpet, wooden mirror leaning on the left, soft neutral front lighting. Preserve exact garment colors, neckline, buttons, fabric texture, hemline length, and patterns from the starting frame with zero morphing.';
+const FRAME_EN = 'Phone on a tripod, locked off, straight on at waist height with a level lens, full body from head to shoes filling ~80% of the vertical frame height with compact headroom above her head and shoes close to the bottom edge, the woman centered in a bright, airy minimalist room corner with a crisp matte off-white wall, pale-oak wood floor, slim light-wood mirror leaning on the left, bright cool-neutral natural daylight from the front-left window. Preserve exact garment colors, neckline, buttons, fabric texture, hemline length, and patterns from the starting frame with zero morphing.';
+
+export type { HookMotionId };
+export type HookMotionPreset = {
+  id: HookMotionId;
+  label: string;
+  source: string;
+  hint: string;
+  looksOnly?: boolean;
+};
+
+/** 5 kiểu diễn mở đầu toàn thân rút từ kênh gốc (V1–V7), đều khóa đầu/mặt hướng thẳng camera để giữ nét khuôn mặt nhân vật. */
+export const HOOK_MOTION_PRESETS: readonly HookMotionPreset[] = [
+  { id: 'hand_wave', label: 'Quạt tay / Lướt sóng', source: 'V3–V4', hint: 'Múa cổ tay lướt sóng ngang ngực → dang tay nháy mắt đón drop' },
+  { id: 'curtain_open', label: 'Mở màn bung tay', source: 'V5', hint: 'Nghiêng đầu phân vân → bắt chéo tay trước eo rồi bung rộng lên cao' },
+  { id: 'heel_kick', label: 'Nhún vai & đá gót', source: 'V1', hint: 'Nhún vai nghiêng đầu theo beat → thu tay hông & co đá nhẹ 1 gót chân' },
+  { id: 'garment_play', label: 'Tương tác phom đồ', source: 'V3–V6', hint: 'Vung nhẹ tay áo / khẽ vén lắc tà váy (giữ mặt thẳng, không xoay 360°)', looksOnly: true },
+  { id: 'quick_wave', label: 'Chào nhịp nhanh', source: 'V7', hint: 'Giơ 1 tay ngang mặt vẫy chào dứt khoát → nhún vai nháy mắt đón biến hình' },
+];
+
+/** Nhận diện kiểu diễn mở đầu đang khớp với videoPrompt (hỗ trợ cả kịch bản AI mới viết hoặc bản nháp cũ). */
+export function detectHookMotion(videoPrompt: string): HookMotionId | null {
+  const s = videoPrompt.toLowerCase();
+  if (!s.trim()) return null;
+  if (/hand[- ]?wave|rolling her wrists|wrist[- ]?roll|wave across (?:upper-)?chest/.test(s)) return 'hand_wave';
+  if (/curtain[- ]?reveal|crosses her wrists|cross(?:es|ing)? (?:both )?(?:arms|wrists).*open/.test(s)) return 'curtain_open';
+  if (/back[- ]?kick|pops one heel|kicks? (?:one )?heel/.test(s)) return 'heel_kick';
+  if (/flaring the skirt|swinging her (?:long )?sleeves|interacts with the (?:hero )?garment/.test(s)) return 'garment_play';
+  if (/tiktok wave|raises one hand near face|wave.*face height/.test(s)) return 'quick_wave';
+  return null;
+}
+
+/** Tạo nhanh videoPrompt cho Cảnh 1 (Hook) theo 1 trong 5 kiểu diễn toàn thân, khớp đúng thời lượng cảnh (3,7s looks / 3,5s showcase). */
+export function buildHookVideoPrompt(
+  id: HookMotionId,
+  opts: { style: Style; setting?: string; productName?: string; stylingNote?: string; seconds?: number },
+): string {
+  const isShowcase = opts.style === 'showcase';
+  const sec = opts.seconds ?? (isShowcase ? SHOWCASE_TIMING.hook : LOOKS_TIMING.hook);
+  const short = sec <= 2.8;
+  const frame = opts.setting?.trim()
+    ? `Phone on a tripod, locked off, straight on at waist height with a level lens, full body from head to shoes filling ~80% of the vertical frame height with compact headroom above her head and shoes close to the bottom edge, the woman centered in ${opts.setting.trim()}. Preserve exact garment colors, neckline, buttons, fabric texture, hemline length, and patterns from the starting frame with zero morphing.`
+    : FRAME_EN;
+  const outfit = isShowcase
+    ? `Wearing ${HOME_OUTFIT_EN}.`
+    : `Wearing ${opts.productName?.trim() ? `the hero garment (${opts.productName.trim()})` : 'the hero garment'} ${opts.stylingNote?.trim() || 'comically paired with loose pastel floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals'}.`;
+  const tail = short ? 'then hold a light rhythmic bounce and cheeky smile smoothly through the rest of the clip.' : '';
+
+  const motionById: Record<HookMotionId, string> = {
+    hand_wave: short
+      ? `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 0.9s she bounces her knees crisply to the beat while rolling her wrists in a fluid TikTok hand-wave across upper-chest level with a playful smile; from 0.9 to 1.8s she adds a light hip-and-shoulder sway; from 1.8 to 2.5s she opens both arms wide to her sides with a quick cheeky wink right on the pre-drop beat, ${tail}`
+      : `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.2s she bounces her knees crisply to the beat while rolling her wrists in a fluid TikTok hand-wave across chest level with a playful smile; from 1.2 to 2.6s she sways her shoulders and hips rhythmically to the build-up beat with a cheeky amused expression; from 2.6 to 3.5s she opens both arms wide to her sides with a crisp wink right on the beat drop.`,
+    curtain_open: short
+      ? `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 0.9s she bounces lightly and tilts her head in playful curiosity with one fingertip briefly near her chin; from 0.9 to 1.7s she smoothly crosses her wrists low in front of her waist gathering momentum; from 1.7 to 2.5s she sweeps both arms open upward and outward in a crisp curtain-reveal with a bright grin right on the pre-drop beat, ${tail}`
+      : `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.2s she bounces lightly to the beat and tilts her head in playful curiosity with one fingertip briefly near her cheek; from 1.2 to 2.5s she smoothly crosses her wrists low in front of her waist while bending her knees slightly to the build-up drumbeat; from 2.5 to 3.5s she sweeps both arms open upward and outward in a crisp curtain-reveal with a bright grin right on the beat drop.`,
+    heel_kick: short
+      ? `Feet anchored in place with her face oriented straight toward the camera: from 0 to 0.9s she bounces her shoulders playfully left and right to the beat with fingertips lightly tapping near her collar/shoulders and a cheeky smile; from 0.9 to 1.7s she pulls her hands neatly to her hips; from 1.7 to 2.5s she pops one heel up in a quick playful back-kick with a crisp wink right on the pre-drop beat (standing foot stays planted), ${tail}`
+      : `Feet anchored in place with her face oriented straight toward the camera: from 0 to 1.2s she bounces her shoulders playfully left and right with a soft head tilt while her fingertips lightly touch her shoulders/hem to the beat; from 1.2 to 2.5s she pulls both hands neatly to her hips with a rhythmic knee bounce building momentum; from 2.5 to 3.5s she pops one heel up in a quick playful back-kick with a crisp wink right on the beat drop (standing foot stays planted).`,
+    garment_play: short
+      ? `Feet lightly planted in place with her face oriented straight toward the camera (no 360 turn): from 0 to 1.0s she playfully interacts with the garment to the beat—lightly flaring the skirt hem with a soft hip sway or swinging her sleeves in place with an amused grin; from 1.0 to 1.8s she flicks one wrist gently at waist level; from 1.8 to 2.5s she dips slightly and opens both palms outward with a wink right on the pre-drop beat, ${tail}`
+      : `Feet lightly planted in place with her face oriented straight toward the camera (no 360 turn): from 0 to 1.3s she playfully interacts with the hero garment to the beat—gently lifting and flaring the skirt sides with a light hip sway (or swinging her long sleeves rhythmically in place) with a bright amused smile; from 1.3 to 2.6s she releases into a rhythmic shoulder bounce and soft wrist wave; from 2.6 to 3.5s she dips her knees slightly and opens both palms outward with a cheeky wink right on the beat drop.`,
+    quick_wave: short
+      ? `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 0.9s she immediately raises one hand near face height for a crisp rhythmic TikTok wave while extending her other arm lightly to her side with a bright playful smile; from 0.9 to 1.8s she bounces her shoulders twice to the beat; from 1.8 to 2.5s she lands a quick wink and open-palm beat cue right before the cut, ${tail}`
+      : `Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.1s she immediately raises one hand near face height for a crisp rhythmic TikTok wave while extending her other arm lightly to her side with a bright playful smile; from 1.1 to 2.5s she transitions into an upbeat in-place knee bounce and shoulder sway with a cheeky grin; from 2.5 to 3.5s she tilts her head with a crisp wink and opens both hands outward right on the beat drop.`,
+  };
+
+  return `${frame} ${outfit} ${motionById[id]}`.trim();
+}
+
 const EXAMPLE: Script = {
   title: 'Tiêu đề ngắn cho video',
   hookOptions: [
@@ -186,12 +270,12 @@ const EXAMPLE: Script = {
   ],
   scenes: [
     {
-      purpose: 'hook', seconds: 3.7, onScreenText: 'Mặc áo babydoll hay bị *giống bầu*?',
-      videoPrompt: `${FRAME_EN} Wearing the hero babydoll top comically paired with loose pastel floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals. Feet lightly planted in place with a gentle rhythmic micro-bounce and subtle shoulder sway to the build-up beat, giving a playful cheeky smile; in the final half-second she lightly crosses her wrists near her waist and opens both hands out to her sides with a quick wink right on the beat drop.`,
+      purpose: 'hook', seconds: 3.7, onScreenText: 'Mặc áo babydoll hay bị *giống bầu*?', subText: '',
+      videoPrompt: `${FRAME_EN} Wearing the hero babydoll top comically paired with loose pastel floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals. Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.2s she bounces her knees crisply to the beat while rolling her wrists in a fluid TikTok hand-wave across chest level with a playful smile; from 1.2 to 2.6s she sways her shoulders and hips rhythmically to the build-up beat with a cheeky amused expression; from 2.6 to 3.5s she opens both arms wide to her sides with a crisp wink right on the beat drop.`,
       showsProduct: true, mediaSource: 'flow', stylingNote: 'paired comically with loose pastel pink floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals', stylingSummary: '', palette: [], tag: '',
     },
     {
-      purpose: 'content', seconds: 1.8, onScreenText: '',
+      purpose: 'content', seconds: 1.8, onScreenText: '', subText: '',
       videoPrompt: `${FRAME_EN} Feet lightly planted in place with a gentle rhythmic micro-bounce to the beat: she rests one hand casually on her hip while softly opening her other hand out at waist level, tilts her head slightly, and flashes a warm natural smile at the camera, keeping the front of the top completely unobstructed.`,
       showsProduct: true, mediaSource: 'flow',
       stylingNote: 'paired with a cream satin lace-trim midi slip skirt, cream slouchy knee-high boots, burgundy glossy crescent shoulder bag tucked at her side, hair clipped half-up with a thin burgundy satin ribbon, small gold hoop earrings',
@@ -203,6 +287,34 @@ const EXAMPLE: Script = {
   caption: 'Áo dáng babydoll chỉ cần chọn sai quần là dễ bị phồng ngay.\nCông thức của Mia: thả vạt với quần ống đứng để cân lại phần thân dưới.\nĐi gặp bạn cũ cuối tuần: chốt Look 1 hay Look 2 cho đỡ sến?',
   hashtags: ['phoido', 'mixandmatch', 'miamacgi'],
   ctaText: 'Team gọn gàng (Look 1) hay team điệu (Look 2)?',
+};
+
+const SHOWCASE_EXAMPLE: Script = {
+  title: 'Set đồ Tết miền Nam',
+  hookOptions: [
+    'Tết *miền Nam* mặc gì cho mát mà vẫn sang?',
+    'Nàng *mệnh Kim* Tết không mặc áo dài?',
+    '10 điểm cho set này, *vì*…',
+  ],
+  scenes: [
+    {
+      purpose: 'hook', seconds: 3.5, onScreenText: 'Tết *miền Nam* mặc gì cho mát mà vẫn sang?', subText: '',
+      videoPrompt: `${FRAME_EN} Wearing ${HOME_OUTFIT_EN}. Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.1s she immediately raises one hand near face height for a crisp rhythmic TikTok wave while extending her other arm lightly to her side with a bright playful smile; from 1.1 to 2.5s she transitions into an upbeat in-place knee bounce and shoulder sway with a cheeky grin; from 2.5 to 3.5s she tilts her head with a crisp wink and opens both hands outward right on the beat drop.`,
+      showsProduct: false, mediaSource: 'flow', stylingNote: '', stylingSummary: '', palette: [], tag: '',
+    },
+    {
+      purpose: 'content', seconds: 4.5, onScreenText: '', subText: '',
+      videoPrompt: `${FRAME_EN} Wearing the complete hero outfit set, feet lightly planted in place with a very light rhythmic sway: she transitions smoothly through three poised lookbook poses—resting one hand lightly on her hip with a soft head tilt, briefly touching fingertips near her cheek with a bright natural smile, then resting her hand gently on her handbag strap at her side—keeping the front of the outfit completely unobstructed.`,
+      showsProduct: true, mediaSource: 'flow',
+      stylingNote: 'paired with glossy burgundy pointed-toe slingback heels, structured cream crescent handbag tucked neatly at her side, sleek low bun with gold claw clip, delicate gold hoop earrings',
+      stylingSummary: 'Set chính + slingback mũi nhọn đỏ đô + túi bán nguyệt kem · búi thấp kẹp càng cua vàng, khuyên tai tròn mảnh',
+      palette: ['#F5F0E6', '#7A1F2B', '#C9A97E'],
+      tag: 'TẾT',
+    },
+  ],
+  caption: 'Tết miền Nam mặc nhiều lớp vừa nóng vừa bí.\nCông thức gọn nhẹ của Mia: chọn set cùng tông phối giày mũi nhọn và túi nhỏ.\nĐi chúc Tết họ hàng hay đi cà phê mùng 2: bạn mặc set này dịp nào?',
+  hashtags: ['phoido', 'setdo', 'miamacgi'],
+  ctaText: 'Bạn mặc set này đi chúc Tết hay đi chơi?',
 };
 
 /** Lệnh cho AI. `forChat` thêm mẫu JSON để dán vào chatbot (Gemini API đã nhận khuôn qua schema). */
@@ -237,13 +349,13 @@ HOOK (cảnh 1): chọn MỘT kiểu hợp chủ đề nhất.
 
   const story = walk ? 'Outfit có mặt trọn vẹn ngay từ cảnh 1 và giữ nguyên tới hết.'
     : looks ? 'Hai look liền nhau phải khác dáng (dài rồi ngắn, rộng rồi ôm) và khác sắc độ (sáng rồi tối) để lướt qua cũng thấy khác; mỗi look hợp với một dịp khác nhau.'
-    : showcase ? 'Cả 3 cảnh sau cảnh hook là cùng MỘT bộ đồ, mỗi cảnh cho thấy thêm một mặt của sản phẩm.'
+    : showcase ? 'Cả 2 cảnh sau cảnh hook là cùng MỘT bộ đồ (chính diện rồi nghiêng/sau), toàn bộ tạo bằng AI Google Flow.'
     : `Mỗi cảnh phải cho người xem thêm MỘT điều mới (một lý do loại, một chi tiết, một cách mặc); bỏ cảnh nào chỉ để tạo dáng. Outfit được chốt phải xuất hiện trước giây ${Math.round(o.seconds * 0.75)}.`;
 
   const req1 = looks
     ? `Chia đúng ${lookCount + 1} hoặc ${lookCount + 2} cảnh: cảnh 1 là hook (purpose "hook", seconds là ${T.hook}, mediaSource "flow"); sau đó là đúng ${lookCount} outfit (${lookCount} look, purpose "content", mediaSource "flow", showsProduct là true; look 1 seconds là ${T.firstLook}, các look sau seconds là ${T.look}); nếu có sản phẩm, có thể thêm 1 cảnh cuối cận chất vải/nút áo/chi tiết thật (purpose "product", seconds là ${T.product}, mediaSource "real_photo", showsProduct là true). Không dùng "cta".`
     : showcase
-    ? `Chia đúng 4 cảnh theo thứ tự: hook (purpose "hook", seconds là ${S.hook}, mediaSource "flow", showsProduct là true); chính diện (purpose "content", seconds là ${S.content}, mediaSource "flow", showsProduct là true); nghiêng/sau (purpose "content", seconds là ${S.content}, mediaSource "flow", showsProduct là true); cận chất liệu (purpose "product", seconds là ${S.product}, mediaSource "${o.products.length ? 'real_photo' : 'flow'}", showsProduct là true). Không dùng "cta".`
+    ? `Chia đúng 3 cảnh theo thứ tự (100% clip AI Google Flow, KHÔNG dùng "product", "real_photo" hay "cta"): hook (purpose "hook", seconds là ${S.hook}, mediaSource "flow", showsProduct là false); chính diện (purpose "content", seconds là ${S.content}, mediaSource "flow", showsProduct là true); nghiêng/sau (purpose "content", seconds là ${S.content}, mediaSource "flow", showsProduct là true).`
     : `Chia 3–6 cảnh. seconds của mỗi cảnh CHỈ được là 4, 6 hoặc 8 (đúng các độ dài clip Flow cho chọn); cảnh 1 dài 4 giây, các cảnh sau ưu tiên 4 hoặc 6 để nhịp nhanh. Tổng seconds phải gần ${o.seconds} giây (chênh tối đa 2 giây). purpose chỉ được là một trong 4 giá trị: "hook" (cảnh 1), "content" (diễn biến: thử, loại, chốt), "product" (cận cảnh chi tiết món đồ đang mặc), "cta" (cảnh cuối: công thức phối; không kêu gọi mua, không "xem ngay"). Đặt mediaSource là "flow" cho mọi cảnh, trừ cảnh "product" cận vải có thể đặt "real_photo" nếu có sản phẩm thật.`;
 
   return `Bạn là biên kịch video ngắn dọc 9:16 cho TikTok và Facebook Reels, viết tiếng Việt tự nhiên, cuốn hút.
@@ -267,7 +379,7 @@ CÂU CHUYỆN: ${STYLE_STORY[o.style]} ${story}
 ${looks ? `\n${STYLIST_LOOKS}\n` : showcase ? `\n${STYLIST_SHOWCASE}\n` : ''}
 YÊU CẦU:
 1. ${req1}
-2. onScreenText: tiếng Việt, đọc nhanh được, không viết hoa toàn bộ, giọng nói chuyện với bạn, không dùng giọng quảng cáo ("cực xinh", "siêu hot", "xem ngay", "mua ngay"), không dùng emoji (app không in được emoji lên video). Cảnh 1 tối đa ${fixed ? 9 : 7} từ, đặt 1 hoặc 2 từ khóa đắt nhất trong dấu sao để app tô màu (ví dụ "3 góc *sống ảo* ở Hội An"); ${looks ? LOOKS_TEXT : showcase ? SHOWCASE_TEXT : 'các cảnh khác tối đa 10 từ, không dùng dấu sao. Cảnh cuối là công thức phối viết dạng "món A + món B + món C". Có thể để trống ở cảnh nhảy.'}
+2. onScreenText: tiếng Việt, đọc nhanh được, không viết hoa toàn bộ, giọng nói chuyện với bạn, không dùng giọng quảng cáo ("cực xinh", "siêu hot", "xem ngay", "mua ngay"), giữ chữ gọn sạch (không lạm dụng emoji). Cảnh 1 tối đa ${fixed ? 9 : 7} từ, đặt 1 hoặc 2 từ khóa đắt nhất trong dấu sao để app tô màu (ví dụ "3 góc *sống ảo* ở Hội An"); ${looks ? LOOKS_TEXT : showcase ? SHOWCASE_TEXT : 'các cảnh khác tối đa 10 từ, không dùng dấu sao. Cảnh cuối là công thức phối viết dạng "món A + món B + món C". Có thể để trống ở cảnh nhảy.'}${fixed ? ' Riêng trường subText (chữ bồi ở nửa sau cảnh 1, tối đa 6 từ, không dấu sao): KHÔNG phải video nào cũng cần — mặc định để chuỗi rỗng ""; CHỈ điền khi câu Hook là dạng 2 nhịp cần lật/bồi (VD Hook "\'Áo hồng chỉ đi với trắng\'…" → subText "Đúng, nhưng chưa đủ"); các cảnh khác luôn để "".' : ''}
 3. Chỉ nói về sản phẩm bằng "Điểm được nói". Tuyệt đối không nêu điều trong "Không được nói". Không bịa giá, khuyến mãi, chất liệu, số liệu hay đánh giá, kể cả tính từ về cảm giác khi mặc ("mát", "mềm", "tôn dáng") nếu "Điểm được nói" không ghi. Có sản phẩm thì sản phẩm là lời giải cho câu hỏi; chữ trên màn hình không mở đầu bằng tên hay giá sản phẩm.
 4. Không viết rằng nhân vật đã mua, đã mặc thử hay đã dùng sản phẩm thật. Nhân vật chỉ gợi ý, minh họa cách phối.
 5. videoPrompt: tiếng Anh, mô tả MỘT clip theo đúng số giây của cảnh: góc máy theo định dạng trên, động tác cụ thể theo thứ tự, trang phục (bám đúng "visualSpec" nếu có và "Điểm được nói"), bối cảnh, ánh sáng. ${looks
@@ -275,10 +387,10 @@ YÊU CẦU:
     : showcase ? SHOWCASE_VIDEO
     : 'Hành động đã diễn ra ngay từ khung hình đầu tiên (đang bước, đang cầm, đang cài nút); không mở bằng tư thế đứng yên, không tạo dáng nhìn máy. Mỗi clip được tạo riêng nên Flow không nhớ cảnh trước: các cảnh cùng một bộ đồ phải tả trang phục bằng đúng một câu giống hệt nhau (cùng món, cùng màu); khi sửa một bộ đồ thì vẫn là món cũ, chỉ đổi cách mặc. Hai cảnh liền nhau phải khác cỡ cảnh (toàn thân, trung cảnh, cận tay và vải). Bối cảnh có đồ đạc đời thường, không phải phòng trống như studio. Cảnh 1: toàn thân hoặc trung cảnh, chừa trống phần tư phía trên khung hình, trên đầu nhân vật, để đặt chữ.'} Gọi nhân vật là "the woman"/"the man", KHÔNG mô tả khuôn mặt hay vóc dáng trong videoPrompt (app tự thêm).${fixed ? ' Trong videoPrompt luôn giữ ánh sáng trung tính để không sai lệch màu quần áo thật.' : ''} Không có chữ trên hình, không lời thoại.
 6. showsProduct: true nếu nhân vật mặc hoặc cầm sản phẩm trong cảnh.
-7. mediaSource, stylingNote, stylingSummary & palette: mediaSource là "flow" cho các cảnh tạo bằng Google Flow, "real_photo" cho cảnh cận chất vải thật. stylingNote là chuỗi tiếng Anh ngắn ${looks ? 'cho cảnh "content": đủ cả 4 lớp theo LUẬT STYLIST (quần/váy phối kèm + giày + túi đặt bên hông + kiểu tóc giữ nguyên màu tóc + 1–2 phụ kiện nhỏ không che áo); cho cảnh "hook": tả cách mặc sẵn món chính ghép với đồ ở nhà (kính cận, lô cuốn mái, dép lê, quần/áo ngủ hoa nhí tùy món chính)' : showcase ? 'cho cảnh 2 và 3: đủ giày, túi đặt bên hông, kiểu tóc và phụ kiện nhỏ hợp bảng màu set đồ (giống nhau ở cảnh 2 và 3); cho cảnh "hook": tả mặc sẵn set/món chính nhưng chưa sửa soạn (kính cận, lô cuốn mái, dép lê, tóc chưa làm)' : 'mô tả các món phối kèm, giày, túi và kiểu tóc/phụ kiện cho cảnh "content"'} để ghép ảnh khung đầu (Try-On); các cảnh khác để chuỗi rỗng "". stylingSummary: tóm tắt đúng bộ đồ & phụ kiện đó bằng tiếng Việt ngắn gọn (1 dòng) cho mỗi cảnh "content" để người dùng duyệt gu trước khi tạo ảnh (cảnh khác để ""). palette: mảng 2–3 mã màu hex "#RRGGBB" chủ đạo của look đó cho cảnh "content" (cảnh khác để []).
+7. mediaSource, stylingNote, stylingSummary & palette: ${showcase ? 'mediaSource luôn là "flow" cho cả 3 cảnh (không dùng "real_photo").' : 'mediaSource là "flow" cho các cảnh tạo bằng Google Flow, "real_photo" cho cảnh cận chất vải thật.'} stylingNote là chuỗi tiếng Anh ngắn ${looks ? 'cho cảnh "content": đủ cả 4 lớp theo LUẬT STYLIST (quần/váy phối kèm + giày + túi đặt bên hông + kiểu tóc giữ nguyên màu tóc + 1–2 phụ kiện nhỏ không che áo); cho cảnh "hook": tả cách mặc sẵn món chính ghép với đồ ở nhà (kính cận, lô cuốn mái, dép lê, quần/áo ngủ hoa nhí tùy món chính)' : showcase ? 'cho cảnh 2 và 3: đủ giày, túi đặt bên hông, kiểu tóc và phụ kiện nhỏ hợp bảng màu set đồ (giống nhau ở cảnh 2 và 3); cho cảnh "hook": để chuỗi rỗng "" (vì dùng thẳng ảnh ở nhà có sẵn, không ghép set sản phẩm)' : 'mô tả các món phối kèm, giày, túi và kiểu tóc/phụ kiện cho cảnh "content"'} để ghép ảnh khung đầu (Try-On); các cảnh khác để chuỗi rỗng "". stylingSummary: tóm tắt đúng bộ đồ & phụ kiện đó bằng tiếng Việt ngắn gọn (1 dòng) cho mỗi cảnh "content" để người dùng duyệt gu trước khi tạo ảnh (cảnh khác để ""). palette: mảng 2–3 mã màu hex "#RRGGBB" chủ đạo của look đó cho cảnh "content" (cảnh khác để []).
 8. caption: tiếng Việt, tối đa 300 ký tự, viết 2–3 dòng ngắn (xuống dòng bằng \\n) đúng giọng ${speaker} / bạn. Dòng đầu (tối đa 12 từ, phần hiện trước chữ "xem thêm"): một nhận định thẳng thắn, nỗi ngại thật ai cũng gặp, hoặc từ khóa người ta hay tìm (ví dụ "Áo babydoll chỉ cần chọn sai quần là dễ bị phồng ngay"). Cấm mở bằng câu tả lại video ("Cùng ${speaker} dạo…", "Outfit hôm nay…", "Đi X mặc gì?"). Dòng hai: MỘT công thức/mẹo tỷ lệ dùng được ngay hoặc thông tin thật từ "Điểm được nói" (tuyệt đối không tự bịa số đo, chất liệu hay bảng size). Dòng ba: ${commentTriggers(speaker)} Không xin thả tim/follow, không hối mua. hashtags: 3–8 từ khóa, không dấu, không có ký tự #.
 9. title: tên ngắn cho video. hookOptions: mảng đúng 3 phương án chữ mở đầu (cảnh 1) theo 3 hướng tâm lý KHÁC NHAU (1: nỗi ngại thật của chính món đồ hoặc phá định kiến; 2: đa dụng / ngách thời điểm; 3: bỏ lửng gây tò mò). Mỗi câu tối đa ${fixed ? 9 : 7} từ, có 1–2 từ khóa đắt nhất trong *dấu sao*, không emoji. Lấy câu mạnh nhất làm scenes[0].onScreenText.
-${walk ? `${WALK_RULES}\n` : ''}${fixed ? `10. ${fixedExtra(speaker)}\n` : ''}${o.forChat ? `\nCHỈ trả về một khối JSON đúng khuôn sau, không giải thích thêm:\n${JSON.stringify(EXAMPLE, null, 2)}` : ''}`;
+${walk ? `${WALK_RULES}\n` : ''}${fixed ? `10. ${fixedExtra(speaker)}\n` : ''}${o.forChat ? `\nCHỈ trả về một khối JSON đúng khuôn sau, không giải thích thêm:\n${JSON.stringify(showcase ? SHOWCASE_EXAMPLE : EXAMPLE, null, 2)}` : ''}`;
 }
 
 /** Đọc kết quả dán từ chatbot: chịu được rào ```json, chữ thừa trước/sau, dấu phẩy thừa cuối mảng/object. */
@@ -431,21 +543,31 @@ export function fixedSeconds(style: Style, purposes: Scene['purpose'][]): number
 export function applyScript(d: Draft, s: Script, opts: { brand?: string } = {}): Draft {
   const fixed = isFixedTiming(d.style);
   // Kiểu đổi đồ/showcase: CTA là chữ đè lên cảnh cuối, không phải một clip riêng.
-  const raw = fixed ? s.scenes.filter((x) => x.purpose !== 'cta') : s.scenes;
+  // Riêng showcase 1 set (video affiliate AI): bỏ hẳn cảnh cận ảnh/clip quay thật ('product' / 'real_photo').
+  const filtered = d.style === 'showcase'
+    ? s.scenes.filter((x) => x.purpose !== 'cta' && x.purpose !== 'product' && x.mediaSource !== 'real_photo')
+    : fixed ? s.scenes.filter((x) => x.purpose !== 'cta') : s.scenes;
+  const raw = filtered.length ? filtered : s.scenes;
   const secs = fixed ? fixedSeconds(d.style, raw.map((x) => x.purpose)) : raw.map((x) => Math.round(Math.min(10, Math.max(1.5, x.seconds)) * 2) / 2);
-  const scenes: Scene[] = raw.map((x, i) => ({
-    ...blankScene(),
-    durationFrames: Math.round(secs[i] * FPS),
-    text: x.onScreenText,
-    purpose: x.purpose,
-    videoPrompt: x.videoPrompt,
-    showsProduct: x.showsProduct,
-    mediaSource: x.mediaSource ?? 'flow',
-    stylingNote: x.stylingNote ?? '',
-    stylingSummary: x.stylingSummary?.trim() ?? '',
-    palette: x.palette ?? [],
-    tag: fixed ? (x.tag ?? '').trim() : '',
-  }));
+  const scenes: Scene[] = raw.map((x, i) => {
+    // Kiểu showcase 1 set: cảnh hook luôn giữ nguyên ảnh ở nhà (chưa mặc set sản phẩm) để tạo cú biến hình trọn vẹn sang cảnh 2.
+    const pureHomeHook = d.style === 'showcase' && x.purpose === 'hook';
+    return {
+      ...blankScene(),
+      durationFrames: Math.round(secs[i] * FPS),
+      text: x.onScreenText,
+      subText: x.purpose === 'hook' ? (x.subText?.trim() ?? '') : '',
+      hookMotion: x.purpose === 'hook' ? detectHookMotion(x.videoPrompt) : null,
+      purpose: x.purpose,
+      videoPrompt: x.videoPrompt,
+      showsProduct: pureHomeHook ? false : x.showsProduct,
+      mediaSource: d.style === 'showcase' ? 'flow' : (x.mediaSource ?? 'flow'),
+      stylingNote: pureHomeHook ? '' : (x.stylingNote ?? ''),
+      stylingSummary: x.stylingSummary?.trim() ?? '',
+      palette: x.palette ?? [],
+      tag: fixed ? (x.tag ?? '').trim() : '',
+    };
+  });
   const ctaText = fixed ? (s.ctaText?.trim() || (d.style === 'looks' ? 'Team gọn gàng hay team điệu? Comment số look nhé' : 'Đi dịp nào hợp set này nhất? Comment nhé')) : '';
   const hookFirst = scenes[0]?.text.trim();
   const hookOptions = [...new Set([hookFirst, ...(s.hookOptions ?? []).map((h) => h.trim())].filter(Boolean))].slice(0, 4);
@@ -475,20 +597,20 @@ export function fullOutfitTransferPrompt(
   if (mode === 'shop') {
     return [
       `Generate a brand-new candid 9:16 full-body lookbook photograph (create a fresh new image; do NOT modify or return Image 1 or Image 2 unchanged). Use Image 1 ONLY for the person's identity and room setting, and use Image 2 ONLY as the complete outfit reference.`,
-      `Complete outfit transfer (from Image 2): completely replace ${pronoun} original base outfit from Image 1 (keep zero clothing items from Image 1) and dress the ${subject} in the EXACT complete outfit and ALL accessories worn by the model in Image 2 — including the hero garment (${productDesc}), bottoms/skirt, layering, shoes, socks, handbag (placed neatly at ${pronoun} side), belt, headwear/hat, hair accessories, eyewear, watch, and jewelry. Faithfully replicate every fabric texture, color shade, neckline, buttons, stitching, hemline length, and silhouette from Image 2. Completely discard the model's face, body, background, lighting, and any text, price tags, logos, or watermarks from Image 2.`,
-      `Identity & room consistency (from Image 1): keep 100% of the ${subject}'s face, original hair color, body proportions, chest-height locked-off tripod framing, camera distance, and minimalist room corner (${settingNote}), styled with a similar hairstyle vibe to Image 2 while strictly keeping ${pronoun} original hair color from Image 1. Relaxed natural lookbook stance (weight gently shifted onto one hip in a soft natural curve, shoulders relaxed, arms loose and effortless at ${pronoun} sides — NOT standing stiffly at attention with arms glued to ${pronoun} thighs, keeping the front of the main garment completely uncovered).`,
+      `Complete outfit transfer (from Image 2): completely replace ${pronoun} original base outfit from Image 1 (keep zero clothing items from Image 1) and dress the ${subject} in the EXACT complete outfit and ALL accessories worn by the model in Image 2 — including the hero garment (${productDesc}), bottoms/skirt, layering, shoes, socks, handbag (placed neatly at ${pronoun} side), belt, headwear/hat, hair accessories, eyewear, watch, and jewelry. Faithfully replicate every fabric texture, color shade, neckline, buttons, stitching, hemline length, and silhouette from Image 2. Completely discard the model's face, body, background, lighting, warm/golden color cast, shadows, and any text, price tags, logos, or watermarks from Image 2.`,
+      `Identity & room consistency (from Image 1): keep 100% of the ${subject}'s face, original hair color, slender graceful body proportions, waist-height level locked-off tripod framing (straight floor baseboard, zero downward tilt), camera distance, and minimalist room corner (${settingNote}), styled with a similar hairstyle vibe to Image 2 while strictly keeping ${pronoun} original hair color from Image 1. Relaxed natural lookbook stance (weight gently shifted onto one hip in a soft natural curve with one foot stepped slightly forward, shoulders relaxed, arms loose with natural space from ${pronoun} waist — NOT standing stiffly at attention with arms glued to ${pronoun} thighs, keeping the front of the main garment completely uncovered).`,
       options?.extraNote?.trim() && `Additional adjustment: ${options.extraNote.trim()}.`,
-      `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, accurate true-to-life smartphone photo colors, leave empty wall space in the top quarter above ${pronoun} head. No text, no watermark.`,
+      `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, bright even cool-neutral diffused daylight (soft cool studio-clean lighting), fair bright milky-ivory porcelain skin tone matching Image 1 evenly from face to arms and legs (zero warm/yellowish cast, zero lighting bleed from Image 2, zero dark knee shadows), accurate true-to-life smartphone photo colors, full body filling ~80% of frame height with shoes near the bottom edge and compact ~15% empty wall space above ${pronoun} head. No text, no watermark.`,
     ].filter(Boolean).join('\n\n');
   }
 
   return [
     `Generate a brand-new candid 9:16 full-body lookbook photograph (create a fresh new image; do NOT modify or return Image 1 unchanged). Combine three references cleanly: Image 1 for identity & room, Image 2 for the exact hero garment, and Image 3 for the styling silhouette and accessories.`,
     `Hero garment (from Image 2 — STRICT COLOR LOCK): extract ONLY the hero garment shown in Image 2 (${productDesc}) — faithfully replicate its exact color shade, fabric texture, neckline shape, sleeve length, fit, buttons, stitching, hemline length, and pattern/logo with ZERO color shift and zero redesign. Ignore any other clothing items, shoes, bags, or accessories worn in Image 2.`,
-    `Co-ordinated styling & full accessories (from Image 3): completely replace ${pronoun} original base outfit from Image 1 and pair the hero garment from Image 2 with the COMPLETE outfit and ALL accessories worn in Image 3 — copy the exact cut, fabric types, proportions, and styling details of the bottoms/skirt, layering (keeping the front of the Image 2 garment fully visible), shoes, socks, handbag (placed neatly at ${pronoun} side so NO strap or scarf covers the hero garment), belt, headwear/hat, hair accessories, eyewear, watch, jewelry, and hairstyle vibe from Image 3. IMPORTANT COLOR HARMONIZATION: NEVER change the color of the hero garment from Image 2; instead, if the colors of the bottoms, shoes, bag, or accessories in Image 3 clash with the hero garment's color in Image 2, automatically recolor those supporting pieces from Image 3 into a chic, harmonious stylist palette (max 3 cohesive colors, e.g. complementary neutrals like cream, charcoal, chocolate brown, black, or denim, with shoes/bag echoing a unifying tone) while keeping their exact silhouette, fabric texture, and styling details from Image 3. Completely discard the person's face, background, and any text or watermarks from Image 2 and Image 3.`,
-    `Identity & room consistency (from Image 1): keep 100% of the ${subject}'s face, original hair color, body proportions, chest-height locked-off tripod framing, camera distance, and minimalist room corner (${settingNote}), with a relaxed natural lookbook stance (weight gently shifted onto one hip, shoulders relaxed, arms loose and effortless at ${pronoun} sides — NOT standing stiffly with arms glued to ${pronoun} thighs).`,
+    `Co-ordinated styling & full accessories (from Image 3): completely replace ${pronoun} original base outfit from Image 1 and pair the hero garment from Image 2 with the COMPLETE outfit and ALL accessories worn in Image 3 — copy the exact cut, fabric types, proportions, and styling details of the bottoms/skirt, layering (keeping the front of the Image 2 garment fully visible), shoes, socks, handbag (placed neatly at ${pronoun} side so NO strap or scarf covers the hero garment), belt, headwear/hat, hair accessories, eyewear, watch, jewelry, and hairstyle vibe from Image 3. IMPORTANT COLOR HARMONIZATION: NEVER change the color of the hero garment from Image 2; instead, if the colors of the bottoms, shoes, bag, or accessories in Image 3 clash with the hero garment's color in Image 2, automatically recolor those supporting pieces from Image 3 into a chic, harmonious stylist palette (max 3 cohesive colors, e.g. complementary neutrals like cream, charcoal, chocolate brown, black, or denim, with shoes/bag echoing a unifying tone) while keeping their exact silhouette, fabric texture, and styling details from Image 3. Completely discard the person's face, body, background, lighting, warm/golden color cast, outdoor shadows, and any text or watermarks from Image 2 and Image 3.`,
+    `Identity & room consistency (from Image 1): keep 100% of the ${subject}'s face, original hair color, slender graceful body proportions, waist-height level locked-off tripod framing (straight floor baseboard, zero downward tilt), camera distance, and minimalist room corner (${settingNote}), with a relaxed natural lookbook stance (weight gently shifted onto one hip with one foot stepped slightly forward, shoulders relaxed, arms loose with natural space from ${pronoun} waist — NOT standing stiffly with arms glued to ${pronoun} thighs).`,
     options?.extraNote?.trim() && `Additional adjustment: ${options.extraNote.trim()}.`,
-    `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, accurate true-to-life smartphone photo colors, leave empty wall space in the top quarter above ${pronoun} head. No text, no watermark.`,
+    `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, bright even cool-neutral diffused daylight (soft cool studio-clean lighting), fair bright milky-ivory porcelain skin tone matching Image 1 evenly from face to arms and legs (zero warm/yellowish cast, zero lighting bleed from Image 2 or Image 3, zero dark knee shadows), accurate true-to-life smartphone photo colors, full body filling ~80% of frame height with shoes near the bottom edge and compact ~15% empty wall space above ${pronoun} head. No text, no watermark.`,
   ].filter(Boolean).join('\n\n');
 }
 
@@ -507,26 +629,26 @@ export function fullTryOnPrompt(
     options?.atHome
       ? `Generate a brand-new candid 9:16 full-body photograph (create a fresh new image; do NOT modify or return Image 1 unchanged). Use Image 1 ONLY as the identity and room reference, and depict the same ${subject} wearing the exact hero garment from Image 2: ${product.name}${spec}, paired playfully with ${pronoun} "not dressed up yet at home" details from Image 1 — keep ${pronoun} clear glasses, pink hair roller in the bangs, and black slide sandals (do NOT hold the garment on a hanger; wear it directly on ${pronoun} body: if Image 2 is a top, replace only the pajama top with Image 2 while keeping the pastel floral pajama shorts; if Image 2 is a bottom or skirt, replace only the pajama shorts with Image 2 while keeping the pastel floral pajama top; if Image 2 is a full set or dress, replace the pajamas with Image 2 while keeping the glasses, hair roller, and slide sandals).`
       : `Generate a brand-new candid 9:16 full-body lookbook photograph (create a fresh new image; do NOT modify or return Image 1 unchanged). Use Image 1 ONLY as the identity and room reference, completely replace ${pronoun} original base outfit from Image 1 (keep zero clothing items from Image 1), and depict the same ${subject} wearing a completely new styled outfit centered on the exact hero garment from Image 2: ${product.name}${spec}.`,
-    `Identity & setting consistency (from Image 1 reference): keep the exact same ${subject}'s face, original hair color, body proportions, chest-height locked-off tripod framing, camera distance, and minimalist room corner (${settingNote}), ${options?.atHome ? 'with a relaxed playful stance (weight gently shifted onto one hip, shoulders relaxed, hands free at her sides — do NOT glue a hand to her glasses)' : `with a relaxed natural lookbook stance (weight gently shifted onto one hip, shoulders relaxed, arms loose and effortless at ${pronoun} sides — NOT standing stiffly at attention with arms glued to ${pronoun} thighs)`}.`,
-    `Hero garment accuracy (from Image 2 — extract ONLY the hero item): faithfully replicate every detail of the hero garment (${product.name}${spec}) in Image 2 — exact color shade, fabric weave/texture, neckline shape, sleeve length, fit, buttons, stitching, hemline length, and printed pattern/logo without redesigning or adding extra elements. COMPLETELY IGNORE and DO NOT copy any other clothing items, bottoms/skirts, shoes, bags, accessories, face, hairstyle, or background worn by the model in Image 2.`,
+    `Identity & setting consistency (from Image 1 reference): keep the exact same ${subject}'s face, original hair color, slender graceful body proportions, waist-height level locked-off tripod framing (straight floor baseboard, zero downward tilt), camera distance, and minimalist room corner (${settingNote}), ${options?.atHome ? 'with a relaxed playful stance (weight gently shifted onto one hip with one foot stepped slightly forward, shoulders relaxed, hands free at her sides — do NOT glue a hand to her glasses)' : `with a relaxed natural lookbook stance (weight gently shifted onto one hip with one foot stepped slightly forward, shoulders relaxed, arms loose with natural space from ${pronoun} waist — NOT standing stiffly at attention with arms glued to ${pronoun} thighs)`}.`,
+    `Hero garment accuracy (from Image 2 — extract ONLY the hero item): faithfully replicate every detail of the hero garment (${product.name}${spec}) in Image 2 — exact color shade, fabric weave/texture, neckline shape, sleeve length, fit, buttons, stitching, hemline length, and printed pattern/logo without redesigning or adding extra elements. COMPLETELY IGNORE and DO NOT copy any other clothing items, bottoms/skirts, shoes, bags, accessories, face, hairstyle, background, lighting, or warm color cast worn or present in Image 2.`,
     stylingNote.trim() && (options?.atHome
       ? `At-home hook styling: ${stylingNote.trim()}. Keep the ${subject}'s original hair color from Image 1.`
       : `Complete NEW outfit & accessories for this look (MUST replace any bottoms, shoes, bag, hairstyle, and accessories from BOTH Image 1 and Image 2): ${stylingNote.trim()}. Keep layering neat and natural, keep the ${subject}'s original hair color from Image 1, and place any handbag at the side so NO strap, scarf, or accessory covers the front of the main garment.`),
-    `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, accurate true-to-life smartphone photo colors, leave empty wall space in the top quarter above ${pronoun} head.`,
+    `Natural draping and realistic shadows where the fabric meets the body. Sharp focus, bright even cool-neutral diffused daylight (soft cool studio-clean lighting), fair bright milky-ivory porcelain skin tone matching Image 1 evenly from face to arms and legs (zero warm/yellowish cast, zero lighting bleed from Image 2, zero dark knee shadows), accurate true-to-life smartphone photo colors, full body filling ~80% of frame height with shoes near the bottom edge and compact ~15% empty wall space above ${pronoun} head.`,
   ].filter(Boolean).join('\n\n');
 }
 
 const who = (c: CharacterInfo) => (c.inFlow ? c.name : `${c.name}, ${c.description.trim()}`);
-const MASTER_FRAME = (setting?: string) => `Vertical 9:16 photo, phone on a tripod at chest height, locked off, straight on, full body from head to shoes, the person centered, in a ${setting?.trim() || DEFAULT_ROOM_EN}. Leave empty wall space in the top quarter above the head. Candid photorealistic smartphone photo, natural skin texture, accurate true-to-life colors, no text, no watermark.`;
+const MASTER_FRAME = (setting?: string) => `Vertical 9:16 photo, phone on a tripod placed at waist height (~95cm off the floor), locked off, strictly level horizontal lens with zero downward tilt (straight floor baseboard behind her), full body from head to shoes filling ~80% of the vertical frame height (shoes close to the bottom edge with minimal wasted floor space, leaving a compact ~15% empty wall margin above the head for title text so the face stays large and crisp), the person centered, in a ${setting?.trim() || DEFAULT_ROOM_EN}. Clean luminous Seoul lookbook photography, bright cool-neutral diffused natural daylight (never dim or underexposed), fair smooth evenly toned milky-ivory porcelain skin from face to arms and legs (no dullness or dark knee shadows), sharp facial details with bright eye catchlights, accurate true-to-life colors, no text, no watermark.`;
 
 /** Ảnh master tạo MỘT lần trong Flow: nhân vật đứng trong phòng quay với bộ đồ trơn dễ thay, làm Image 1 cho mọi lần ghép đồ. */
 export function masterPhotoPrompt(c: CharacterInfo, setting?: string) {
-  return `${who(c)}, standing relaxed with arms loosely at her sides, gentle natural smile, wearing a plain fitted white crew-neck t-shirt, light-grey straight trousers and white sneakers (a neutral base outfit that is easy to replace). ${MASTER_FRAME(setting)}`;
+  return `${who(c)}, graceful relaxed lookbook stance with body turned very slightly (~10 degrees), weight shifted onto one hip with one foot stepped slightly forward and arms loosely at her sides with a small gap from her waist, bright warm charming smile, wearing a plain fitted white crew-neck t-shirt neatly tucked into high-waisted tailored light-grey straight trousers and white sneakers (a neutral base outfit that is easy to replace). ${MASTER_FRAME(setting)}`;
 }
 
 /** Ảnh "ở nhà" tạo MỘT lần trong Flow: khung đầu cho mọi cảnh hook (không cần ghép đồ nếu nhân vật không cầm sản phẩm). */
 export function homePhotoPrompt(c: CharacterInfo, setting?: string) {
-  return `${who(c)}, not dressed up yet, wearing ${HOME_OUTFIT_EN}, playful amused expression, one hand adjusting her glasses. ${MASTER_FRAME(setting)}`;
+  return `${who(c)}, not dressed up yet, wearing ${HOME_OUTFIT_EN}, graceful relaxed playful stance with weight lightly on one hip and one foot stepped slightly forward, arms relaxed naturally at her sides (hands free, NOT covering her neck or chest), bright playful amused smile looking at the camera. ${MASTER_FRAME(setting)}`;
 }
 
 const FLOW_LENGTHS = [4, 6, 8];
@@ -538,24 +660,32 @@ export function fullVideoPrompt(scene: Scene, character?: CharacterInfo, product
   const sec = scene.durationFrames / FPS;
   const fixed = !!style && isFixedTiming(style);
   const isProductShot = scene.purpose === 'product';
+  // Kiểu showcase 1 set: cảnh hook dùng thẳng ảnh ở nhà, không khóa Outfit lock lên cảnh này kể cả với bản nháp cũ.
+  const lockProduct = scene.showsProduct && !(style === 'showcase' && scene.purpose === 'hook');
   // Kiểu đổi đồ/showcase xoay quanh món chính: khóa theo sản phẩm đầu tiên để tránh trộn chi tiết món khác.
   const activeProducts = fixed && products.length > 0 ? [products[0]] : products;
   const formatProduct = (p: ProductInfo) => (p.visualSpec?.trim() ? `${p.name} (${p.visualSpec.trim()})` : p.name);
 
-  // Cảnh cắt ngắn hơn clip Flow: app tự cắt bỏ ~0,4s khởi động đầu để vào thẳng nhịp mượt mà không mất cử chỉ/biểu cảm chính.
+  const isHook = scene.purpose === 'hook';
+  // Cảnh cắt ngắn hơn clip Flow: app tự cắt bỏ ~0,3–0,4s khởi động đầu để vào thẳng nhịp mượt mà không mất cử chỉ/biểu cảm chính.
   const flowSec = flowSeconds(sec);
   const lengthLine = fixed && sec < flowSec
-    ? `Clip length: ${flowSec} seconds (the edit trims ~0.4s from the start and uses a clean ${sec}-second slice). Keep the gentle rhythmic flow smooth and continuous from frame 0 through the final frame with no sudden jumps or awkward resets.`
+    ? isHook
+      ? `Clip length: ${flowSec} seconds (the edit trims ~0.3s from the start and keeps the next ${sec} seconds — complete the main hook choreography and pre-drop cue by second ${Math.min(flowSec - 0.1, Number((sec + 0.2).toFixed(1)))} so the beat-drop climax lands right before the cut, then hold a light rhythmic bounce smoothly to the end).`
+      : `Clip length: ${flowSec} seconds (the edit trims ~0.4s from the start and uses a clean ${sec}-second slice). Keep the gentle rhythmic flow smooth and continuous from frame 0 through the final frame with no sudden jumps or awkward resets.`
     : `Length: ${sec} seconds. All of the action above fits within ${sec} seconds at a natural, unhurried pace.`;
 
-  const HOME_TRIPOD = 'Vertical 9:16 video that looks like real phone footage shot on a tripod at home, not a commercial. Photorealistic, natural skin texture, soft neutral front lighting with accurate true-to-life garment colors (no warm/cinematic color grading, no harsh shadows). Locked-off camera: no pan, no zoom, no cuts.';
+  const HOME_TRIPOD = 'Vertical 9:16 video that looks like bright, clean real phone footage shot on a tripod at waist height at home, not a commercial. Photorealistic, bright even cool-neutral natural daylight (soft cool studio-clean lighting) from the front-left window with clean luminous exposure, fair bright milky-ivory porcelain skin tone locked to the starting frame with zero darkening or warm cast, and accurate true-to-life garment colors (no dim shadows, no warm/cinematic color grading, no harsh shadows). Locked-off camera (level lens): no pan, no zoom, no cuts.';
+  const FACE_LOCK = 'Keep the person\'s head and face oriented steadily forward toward the camera throughout (subtle playful tilts, smiles, and winks only — NEVER turn into side profile, never turn 3/4 away, and never look back over the shoulder) so facial features stay strictly locked to the starting frame and character reference.';
   const NO_TEXT = 'Zero morphing or redesign of clothes. No on-screen text, no subtitles, no watermark, no dialogue.';
   const cameraAndStyleLine = isProductShot
     ? 'Vertical 9:16 close-up shot framing the torso, waist, or fabric detail against the exact plain background and neutral front lighting from the starting frame. Photorealistic smartphone texture with crisp weave, stitching, and button details. Zero color shift, no warm filter, no redesign, no morphing. The hand moves gently along the edge of the fabric without covering logos, buttons, or main patterns. No on-screen text, no subtitles, no watermark, no dialogue.'
+    : fixed && isHook
+    ? `${HOME_TRIPOD} Lively, expressive in-place full-body TikTok opening choreography (hook build-up + crisp pre-drop cue), already underway on frame 0: clear rhythmic knee bounce, expressive shoulder/hand gestures (waist-to-face height), and playful facial expression shifts leading into a crisp beat-drop cue. Keep standing feet anchored near center (NO walking off-center, NO jumping out of frame, NO 360 spin); whole body stays in frame from head to shoes. ${FACE_LOCK} ${NO_TEXT}`
     : style === 'looks'
-    ? `${HOME_TRIPOD} Subtle, effortless TikTok micro-choreography and natural lookbook posing in place, already gently underway on frame 0: small, restrained, graceful movements with relaxed shoulders and a natural facial expression beat. Keep feet lightly planted in place (anchor feet); NO jumping, NO side-to-side step-touch, NO exaggerated hip thrusts, NO wild shoulder shaking, and NO frantic arm waving. Keep arms open and graceful; NEVER cross arms tightly over the chest or block the front of the garment. Stay centered in the frame (no walking off-center, no full 360 turn), whole body stays in frame from head to shoes. ${NO_TEXT}`
+    ? `${HOME_TRIPOD} Subtle, effortless TikTok micro-choreography and natural lookbook posing in place, already gently underway on frame 0: small, restrained, graceful movements with relaxed shoulders and a natural facial expression beat. Keep feet lightly planted in place (anchor feet); NO jumping, NO side-to-side step-touch, NO exaggerated hip thrusts, NO wild shoulder shaking, and NO frantic arm waving. Keep arms open and graceful; NEVER cross arms tightly over the chest or block the front of the garment. Stay centered in the frame (no walking off-center, no full 360 turn), whole body stays in frame from head to shoes. ${FACE_LOCK} ${NO_TEXT}`
     : style === 'showcase'
-    ? `${HOME_TRIPOD} Natural, poised lookbook dynamic posing with a very light rhythmic sway in place, already gently underway on frame 0—movements stay slow, clean, and controlled so the garment silhouette, drape, and fit remain crisp and easy to inspect. Keep feet lightly planted in place; NO energetic dancing, NO jumping, NO side-to-side step-touch, NO exaggerated hip pops or shoulder shaking. Keep arms open and graceful; NEVER cross arms or cover the front of the garment. Stay centered in the frame, whole body stays in frame from head to shoes. ${NO_TEXT}`
+    ? `${HOME_TRIPOD} Natural, poised lookbook dynamic posing with a very light rhythmic sway in place, already gently underway on frame 0—movements stay slow, clean, and controlled so the garment silhouette, drape, and fit remain crisp and easy to inspect. Keep feet lightly planted in place; NO energetic dancing, NO jumping, NO side-to-side step-touch, NO exaggerated hip pops or shoulder shaking. Keep arms open and graceful; NEVER cross arms or cover the front of the garment. Stay centered in the frame, whole body stays in frame from head to shoes. ${FACE_LOCK} ${NO_TEXT}`
     : 'Vertical 9:16 video that looks like real phone footage filmed by a friend, not a commercial. Photorealistic, real-looking person with natural skin texture and natural, fluid body movement. The action is already under way on the very first frame: no standing still, no stiff posing. Accurate true-to-life garment colors, no on-screen text, no subtitles, no watermark, no dialogue.';
 
   return [
@@ -564,11 +694,12 @@ export function fullVideoPrompt(scene: Scene, character?: CharacterInfo, product
     character && !isProductShot && (character.inFlow
       ? `The main person is ${character.name}.`
       : `The main person is ${character.name}: ${character.description.trim()} Keep the same face and hairstyle from the attached starting frame in every frame.`),
-    scene.showsProduct && activeProducts.length > 0 &&
+    lockProduct && activeProducts.length > 0 &&
       `Outfit lock: ${activeProducts.map(formatProduct).join(', ')}. Preserve every detail from the starting frame and attached product photos with zero morphing, no color shift, and no redesign: exact color shade, fabric weave, neckline shape, sleeve length, fit, button count/placement, stitching, hemline length, and printed pattern/logo. Do not invent logos or text.`,
     // Chỉ giữ khoảng trống trên đầu cho cảnh Hook hoặc cảnh toàn thân của kiểu cố định; KHÔNG áp vào cảnh cận chất vải (product).
-    (scene.purpose === 'hook' || (fixed && !isProductShot)) &&
-      'Framing: keep the top quarter of the frame empty above the person\'s head (a title is added there later).',
+    (isHook || (fixed && !isProductShot)) && (fixed
+      ? 'Framing: full body from head to shoes filling ~80% of the vertical frame height with compact ~15% empty wall space above the person\'s head (for a title added later) and shoes close to the bottom edge so the face stays as large and clear as possible.'
+      : 'Framing: keep the top quarter of the frame empty above the person\'s head (a title is added there later).'),
     cameraAndStyleLine,
   ].filter(Boolean).join('\n\n');
 }

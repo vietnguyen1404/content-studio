@@ -1,9 +1,9 @@
 import { expect, test } from 'vitest';
 import { EMPTY_DRAFT, FPS } from '../lib/draft';
 import {
-  applyScript, buildDescribeOutfitPrompt, buildRestylePrompt, buildScriptPrompt, fixedSeconds, fullOutfitTransferPrompt,
-  fullTryOnPrompt, fullVideoPrompt, homePhotoPrompt, lookCountFor, masterPhotoPrompt, outfitSearchUrls, parseRestyle,
-  parseScript, type Script, upcomingOccasions,
+  applyScript, buildDescribeOutfitPrompt, buildHookVideoPrompt, buildRestylePrompt, buildScriptPrompt, detectHookMotion,
+  fixedSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, homePhotoPrompt, HOOK_MOTION_PRESETS,
+  lookCountFor, masterPhotoPrompt, outfitSearchUrls, parseRestyle, parseScript, type Script, upcomingOccasions,
 } from '../lib/script';
 
 const script: Script = {
@@ -152,37 +152,79 @@ test('kiểu looks (Format A): cố định 3 outfit (3,7s hook + 3×1,8s look +
   expect(f).toContain('Subtle, effortless TikTok micro-choreography');
   expect(f).toContain('NO exaggerated hip thrusts');
   expect(f).toContain('NEVER cross arms');
-  expect(f).toContain('top quarter of the frame empty');
+  expect(f).toContain('compact ~15% empty wall space');
+  expect(f).toContain('NEVER turn into side profile');
   expect(f).not.toContain('no standing still');
+
+  // Cảnh Hook tách luật sống động riêng + khóa hướng mặt + mốc chốt đà trước điểm cắt.
+  const hookPrompt = fullVideoPrompt(applied.scenes[0], mia, [blazer], 'looks');
+  expect(hookPrompt).toContain('Lively, expressive in-place full-body TikTok opening choreography');
+  expect(hookPrompt).toContain('NEVER turn into side profile');
+  expect(hookPrompt).toContain('complete the main hook choreography and pre-drop cue');
+  expect(p).toContain('KHÔNG phải video nào cũng cần');
+  expect(p).toContain('Quạt tay / Lướt sóng');
+  expect(p).toContain('Nhún vai & đá nhẹ gót');
+
+  // 5 kiểu diễn mở đầu toàn thân khóa mặt hướng thẳng camera và tự nhận diện được kiểu đang dùng.
+  expect(HOOK_MOTION_PRESETS).toHaveLength(5);
+  for (const preset of HOOK_MOTION_PRESETS) {
+    const generated = buildHookVideoPrompt(preset.id, { style: 'looks', productName: 'Blazer be', seconds: 3.7 });
+    expect(detectHookMotion(generated)).toBe(preset.id);
+  }
+  const wavePrompt = buildHookVideoPrompt('hand_wave', { style: 'looks', productName: 'Blazer be', seconds: 3.7 });
+  expect(wavePrompt).toContain('full body from head to shoes filling ~80%');
+  expect(wavePrompt).toContain('face oriented straight toward the camera');
+  expect(wavePrompt).toContain('2.6 to 3.5s');
+  const shortKick = buildHookVideoPrompt('heel_kick', { style: 'showcase', seconds: 2.5 });
+  expect(shortKick).toContain('1.7 to 2.5s');
+  expect(shortKick).toContain('pastel pink floral pajama shorts set');
 });
 
-test('kiểu showcase (Format B): cố định 4 cảnh (hook, chính diện, nghiêng/sau, cận vải) + CTA', () => {
-  expect(fixedSeconds('showcase', ['hook', 'content', 'content', 'product'])).toEqual([2.5, 3, 3, 4]); // 2.5 + 1.5 CTA
+test('kiểu showcase (Format B): cố định 3 cảnh AI Flow (3,5s hook + 4,5s chính diện + 6,0s nghiêng nhẹ & CTA = 14s), không dùng ảnh/clip thật', () => {
+  expect(fixedSeconds('showcase', ['hook', 'content', 'content'])).toEqual([3.5, 4.5, 6]); // 3,5 + 4,5 + (4,5 + 1,5 CTA) = 14s
   const p = buildScriptPrompt({
     topic: 'Tết miền Nam mặc gì với quần jean', channel: 'Mia', products: [blazer],
-    style: 'showcase', setting: '', seconds: 12, today: new Date(2026, 11, 19),
+    style: 'showcase', setting: '', seconds: 14, today: new Date(2026, 11, 19), forChat: true,
   });
   expect(p).toContain('MỤC TIÊU: chốt đơn');
-  expect(p).toContain('Chia đúng 4 cảnh');
+  expect(p).toContain('ĐỘ DÀI: khoảng 14 giây');
+  expect(p).toContain('Chia đúng 3 cảnh');
+  expect(p).toContain('showsProduct là false');
+  expect(p).toContain('mặc NGUYÊN BỘ đồ ở nhà');
+  expect(p).toContain('"showsProduct": false');
   expect(p).toContain('Ngách thời điểm');
   expect(p).toContain('cảnh 2 và 3 ("content") ĐỂ TRỐNG chuỗi ""');
-  expect(p).toContain('mediaSource "real_photo"');
+  expect(p).toContain('không dùng "real_photo"');
+  expect(p).not.toContain('mediaSource "real_photo"');
 
   const d = applyScript({ ...EMPTY_DRAFT, style: 'showcase' }, {
     ...script,
     scenes: [
-      { purpose: 'hook', seconds: 2.5, onScreenText: 'Tết *miền Nam* mặc gì?', videoPrompt: 'Hook', showsProduct: true },
-      { purpose: 'content', seconds: 3, onScreenText: 'Cạp cao tôn eo', videoPrompt: 'Front', showsProduct: true },
-      { purpose: 'content', seconds: 3, onScreenText: 'Ống suông đứng form', videoPrompt: 'Side', showsProduct: true },
+      { purpose: 'hook', seconds: 3.5, onScreenText: 'Tết *miền Nam* mặc gì?', videoPrompt: 'Hook', showsProduct: true, stylingNote: 'should be cleared' },
+      { purpose: 'content', seconds: 4.5, onScreenText: '', videoPrompt: 'Front', showsProduct: true },
+      { purpose: 'content', seconds: 4.5, onScreenText: '', videoPrompt: 'Side', showsProduct: true },
+      // Nếu AI vẫn tự thêm cảnh cận ảnh/clip thật thì app tự lọc bỏ.
       { purpose: 'product', seconds: 2.5, onScreenText: 'Cúc đồng thật', videoPrompt: 'Zoom', showsProduct: true, mediaSource: 'real_photo' },
     ],
     ctaText: 'Bạn mặc set này đi đâu?',
   }, { brand: 'SHIRI HOUSE' });
-  expect(d.scenes.map((s) => s.durationFrames / FPS)).toEqual([2.5, 3, 3, 4]);
-  expect(d.scenes[3].mediaSource).toBe('real_photo');
+  expect(d.scenes).toHaveLength(3);
+  expect(d.scenes.map((s) => s.durationFrames / FPS)).toEqual([3.5, 4.5, 6]);
+  expect(d.scenes.every((s) => s.mediaSource === 'flow')).toBe(true);
+  // Cảnh hook của showcase luôn được chuẩn hóa về ảnh ở nhà nguyên bộ (chưa mặc set sản phẩm) để biến hình sang cảnh 2.
+  expect(d.scenes[0].showsProduct).toBe(false);
+  expect(d.scenes[0].stylingNote).toBe('');
   expect(d.textClips.some((c) => c.text === 'SHIRI HOUSE')).toBe(true);
+  // Ngay cả với bản nháp cũ (showsProduct: true ở cảnh hook), fullVideoPrompt không chèn Outfit lock vào cảnh hook của showcase.
+  const hookShowcasePrompt = fullVideoPrompt({ ...d.scenes[0], showsProduct: true }, mia, [blazer], 'showcase');
+  expect(hookShowcasePrompt).not.toContain('Outfit lock:');
+  expect(hookShowcasePrompt).toContain('complete the main hook choreography and pre-drop cue by second 3.7');
+  expect(fullVideoPrompt(d.scenes[1], mia, [blazer], 'showcase')).toContain('Outfit lock: Blazer be');
   expect(fullVideoPrompt(d.scenes[1], mia, [blazer], 'showcase')).toContain('Natural, poised lookbook dynamic posing');
   expect(fullVideoPrompt(d.scenes[1], mia, [blazer], 'showcase')).toContain('garment silhouette, drape, and fit remain crisp');
+  expect(fullVideoPrompt(d.scenes[1], mia, [blazer], 'showcase')).toContain('NEVER turn into side profile');
+  // Bỏ xoay 3/4 ngoái đầu ở cảnh 3 showcase để không làm lệch mặt nhân vật.
+  expect(p).toContain('TUYỆT ĐỐI không quay nghiêng 3/4 ngoái đầu');
 });
 
 test('prompt ghép đồ (Try-On) và prompt ảnh nền dùng lại của nhân vật', () => {

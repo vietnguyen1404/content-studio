@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type Draft, extError, FPS, newScene, newTextClip } from '../lib/draft';
 import { ffmpeg, FFPROBE, type Imported, importFile, probe, run, UserError } from '../lib/media';
 import { assText, buildTimelineAss, burnTextOnVideo, midGrooveSkipSec, renderTimeline } from '../lib/render';
+import { hasEmojiOrIcon } from '../lib/text-png';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'studio-test-'));
 const f = (name: string) => path.join(dir, name);
@@ -147,6 +148,27 @@ describe('dựng video', () => {
     expect(p.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
     expect(Number(p.format.duration)).toBeCloseTo(2, 1);
     expect(existsSync(baseMp4)).toBe(true); // video gốc vẫn giữ nguyên để sửa lại bất cứ lúc nào
+
+    // Kết hợp lớp chữ có emoji màu (PNG overlay trên macOS) + lớp chữ thường (ASS) trong cùng 1 lượt xuất, giữ nguyên âm thanh.
+    expect(hasEmojiOrIcon('Mặc polo đỡ *cứng* ✨🔥')).toBe(true);
+    expect(hasEmojiOrIcon('Chốt 1️⃣ hay 3️⃣? 👇')).toBe(true);
+    expect(hasEmojiOrIcon('THU/ĐÔNG → TẾT')).toBe(false);
+    const emojiOut = f('burned-emoji.mp4');
+    await burnTextOnVideo(
+      baseMp4,
+      [
+        { ...c1, text: 'Mùng 1 *mặc gì*? ✨🔥', startFrame: 0, endFrame: 40, style: { ...c1.style, y: 0.16, preset: 'outline', color: '#FFFFFF' } },
+        { ...c2, text: 'OOTD', startFrame: 10, endFrame: 60, style: { ...c2.style, x: 0.2, y: 0.4, align: 'left', preset: 'outline' } },
+        { ...c2, id: 'c3', text: 'Chốt Look 1 hay Look 3? 👇', startFrame: 35, endFrame: 60, style: { ...c2.style, y: 0.82, preset: 'box_yellow', color: '#111111' } },
+      ],
+      emojiOut,
+      f('job-burn-emoji'),
+    );
+    const pe = await probe(emojiOut);
+    const ve = pe.streams.find((s) => s.codec_type === 'video')!;
+    expect([ve.codec_name, ve.width, ve.height]).toEqual(['h264', 1080, 1920]);
+    expect(pe.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
+    expect(Number(pe.format.duration)).toBeCloseTo(2, 1);
   }, 60_000);
 
   test('kiểu looks: tự cắt bỏ đoạn đứng đơ đầu clip (Mid-Groove Cut) và chạy Beat-Punch mượt mà ở điểm đổi đồ', async () => {

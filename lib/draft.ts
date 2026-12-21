@@ -45,6 +45,8 @@ export const PURPOSES = ['hook', 'content', 'product', 'cta'] as const;
 export const PURPOSE_LABELS: Record<(typeof PURPOSES)[number], string> = {
   hook: 'Mở đầu', content: 'Nội dung', product: 'Sản phẩm', cta: 'Kết',
 };
+export const HOOK_MOTIONS = ['hand_wave', 'curtain_open', 'heel_kick', 'garment_play', 'quick_wave'] as const;
+export type HookMotionId = (typeof HOOK_MOTIONS)[number];
 
 export const TEXT_PRESETS = ['none', 'outline', 'shadow', 'box_dark', 'box_light', 'box_yellow'] as const;
 export type TextPreset = (typeof TEXT_PRESETS)[number];
@@ -153,6 +155,10 @@ export const SceneSchema = z.preprocess(legacyPrompt, z.object({
   motion: z.enum(MOTIONS),
   fit: z.enum(FITS),
   text: z.string().max(300).default(''),
+  /** Chữ bồi tùy chọn ở nửa sau cảnh Hook (không bắt buộc — để trống nếu câu Hook đã trọn ý). */
+  subText: z.string().max(120).catch('').default(''),
+  /** Kiểu diễn mở đầu toàn thân đang chọn cho cảnh Hook. */
+  hookMotion: z.enum(HOOK_MOTIONS).nullable().catch(null).default(null),
   purpose: z.enum(PURPOSES).default('content'),
   videoPrompt: z.string().max(2000).default(''), // prompt cho Google Flow
   showsProduct: z.boolean().default(false),
