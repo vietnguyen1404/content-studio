@@ -26,21 +26,22 @@ export const lookCountFor = (seconds: number) =>
 const looksTotal = (n: number) => LOOKS_TIMING.hook + LOOKS_TIMING.firstLook + (n - 1) * LOOKS_TIMING.look + CTA_SEC;
 const SHOWCASE_TOTAL = SHOWCASE_TIMING.hook + 2 * SHOWCASE_TIMING.content + CTA_SEC;
 
-// ---- Hook theo các nhóm tâm lý mạnh (rút từ phân tích kênh viral & hành vi lưu/bình luận). ----
+// ---- Hook theo các sắc thái tự nhiên như người thật đăng TikTok/Reels (từ thả mood đời thường tới nỗi ngại/ngách). ----
 const HOOKS = {
-  pain: 'Nỗi ngại thật của CHÍNH món đồ đó: tự tìm điều người mua hay sợ nhất khi mặc món này (áo babydoll → sợ giống bầu/quá bánh bèo; blazer → sợ già như đi họp; croptop → sợ lộ eo; váy dài → sợ nuốt dáng; màu nổi → sợ kén da). Ví dụ: "Mặc áo babydoll hay bị *giống bầu*?", "Mặc blazer đi làm sao cho *đỡ già*?".',
-  savings: 'Đa dụng / tiết kiệm: một món mặc được nhiều dịp để người xem bấm LƯU ("Mua 1 áo mà đi đủ *3 dịp*?", "Mua gì mặc cả *Noel lẫn Tết*?").',
-  myth: 'Phá định kiến THẬT (cấm bịa định kiến giả kiểu "sơ mi đũi khó phối lắm" khi món đó vốn dễ phối): trích một "luật" ai cũng tin rồi lật lại ("\'Áo hồng chỉ đi với trắng\'… *chưa đủ*", "Áo bánh bèo này *đi làm* được không?").',
-  niche: 'Ngách thời điểm / đời sống Việt Nam thật cụ thể: vùng miền, thời tiết, đi xe máy, phong thủy, hoặc dịp có áp lực xã hội ("Tết *miền Nam* mặc gì với quần jean?", "Nàng *mệnh Kim*, Tết không mặc áo dài?").',
-  loop: 'Bỏ lửng gây tò mò: câu chưa nói hết, lời giải nằm ở nửa sau ("10 điểm cho chân váy này, *vì*…", "Sáng nay Mia *đổi ý 3 lần* vì món này").',
+  mood: 'Đời thường / Bắt mood tự nhiên như người thật (rất hợp khi muốn cảm giác gần gũi, không mùi quảng cáo): câu ngắn buột miệng theo không khí mùa vụ hoặc tâm trạng trước gương, có thể kéo dài âm nhẹ hoặc kèm 1 emoji duyên ("Nôn *Tết* chưaaaa 🧧", "Sáng nay *lười phối* mà vẫn muốn xinh 🤭", "Đầu năm lên nhẹ cái *vibe* này haaa ✨").',
+  pain: 'Nỗi ngại thật của CHÍNH món đồ đó, viết bằng giọng nói chuyện tự nhiên (áo babydoll → sợ giống bầu; blazer → sợ dừ; croptop → sợ lộ eo; váy dài → sợ nuốt dáng). Ví dụ: "Ai kêu mặc babydoll là *giống bầu* 👀", "Mặc blazer sao cho *đỡ dừ*?".',
+  savings: 'Đa dụng / tiết kiệm, viết nhẹ nhàng như khoe với bạn thân ("Mua 1 lần mặc từ *Noel qua Tết* luôn 🧧", "1 chiếc áo mà đi đủ *3 dịp* nè").',
+  myth: 'Phá định kiến THẬT (cấm bịa định kiến giả kiểu "sơ mi đũi khó phối lắm" khi món đó vốn dễ phối): trích câu ai cũng nói rồi lật nhẹ ("\'Áo hồng chỉ đi với trắng\'… *chưa đủ*", "Áo bánh bèo này *đi làm* ổn áp hong?").',
+  niche: 'Ngách thời điểm / đời sống Việt Nam thật cụ thể: vùng miền, thời tiết, đi xe máy, phong thủy ("Tết *miền Nam* mặc vầy mát rượi nè ✨", "Nàng *mệnh Kim*, Tết không mặc áo dài?").',
+  loop: 'Bỏ lửng gây tò mò kiểu người thật kể chuyện ("10đ cho em váy này, *vì*…", "Sáng nay *đổi ý 3 lần* vì cái áo này 😂").',
 };
 const hookMenu = (keys: (keyof typeof HOOKS)[]) => keys.map((k) => `- ${HOOKS[k]}`).join('\n');
 
-const commentTriggers = (speaker: string) => `Chọn MỘT trong 4 mồi bình luận mạnh (xưng "${speaker}", gọi "bạn"; CẤM tuyệt đối câu hỏi khảo sát nhạt kiểu "Bạn chọn túi A hay túi B?", "Mỗi sáng bạn mất mấy phút?", "Bạn thích tiệc chiều hay tối?", hoặc "Bạn chọn Look 1 hay Look 3?" trơ trọi không có tình huống):
-  1. Nhờ làm quân sư cho tình huống thật có áp lực xã hội ("Đi họp lớp / ra mắt: chốt Look 2 hay Look 3?").
-  2. Tự đặt nghi vấn nhẹ vào 1 look để kéo tranh luận gu ("Look 3 có bị hơi dừ không, hay đổi giày trắng?").
-  3. Chia 2 phe gu rõ rệt ("Team gọn gàng (Look 1) hay team điệu (Look 3)?").
-  4. Đặt hàng tập sau ("Bạn kẹt dịp nào? Comment ${speaker} phối tập sau").`;
+const commentTriggers = (speaker: string) => `Chọn MỘT câu ngắn, tự nhiên như buột miệng hỏi mấy đứa bạn (xưng "tui"/"${speaker}", gọi "mấy bà"/"cả nhà"/"bạn", có thể kèm 0–1 emoji; CẤM tuyệt đối giọng marketing/AI kiểu "Team gọn gàng (Look 1) hay team điệu (Look 3)?", "Comment ${speaker} phối tập sau", hay câu khảo sát cứng nhắc):
+  1. Hỏi gu thật nhẹ nhàng ("Mấy bà ưng bộ mấy nhất á? 👀", "Tui chấm bộ 2, còn mấy bà? 🫶").
+  2. Hỏi ý kiến cho dịp thật ("Mặc set này đi mùng mấy hợp nhất? 🧧", "Đi họp lớp chốt bộ 2 ổn áp chưa mấy bà?").
+  3. Tự thắc mắc nhẹ để người xem góp ý ("Bộ 3 có bị hơi dừ hong mấy bà?", "Đổi qua giày trắng ổn hơn hong ta?").
+  4. Rủ tương tác đời thường ("Mấy bà chuẩn bị đồ Tết tới đâu rồiii?").`;
 
 // ---- Lịch mùa vụ: AI tự chọn dịp gần nhất khi chủ đề không nêu. ----
 const LUNAR_NEW_YEAR: Record<number, [number, number]> = { 2026: [2, 17], 2027: [2, 6], 2028: [1, 26], 2029: [2, 13], 2030: [2, 3], 2031: [1, 23] };
@@ -101,22 +102,22 @@ const HOOK_SHOWCASE = `Nhân vật chưa sửa soạn ở cảnh 1: mặc NGUYÊ
 // Kiểu đổi đồ nhiều look: kéo reach (lưu, xem lại, bình luận).
 const LOOKS_GOAL = `MỤC TIÊU: kéo reach, lượt LƯU và BÌNH LUẬN. Người đang lướt phải dừng ngay giây đầu vì thấy đúng nỗi ngại của mình, xem hết vì mỗi look cho thêm một cách phối có gu đáng lưu, và muốn bình luận ở cuối. Đây không phải quảng cáo lộ liễu. Món chính là sản phẩm đầu tiên trong mục SẢN PHẨM; không có sản phẩm thì bạn tự chọn một món cơ bản hợp chủ đề.
 
-HOOK (cảnh 1): gắn với MỘT nỗi ngại thật của chính món đồ hoặc MỘT dịp cụ thể (CHỦ ĐỀ có nêu dịp thì dùng đúng dịp đó; không nêu thì chọn dịp trong MÙA VỤ hoặc tình huống đời sống thật). Chọn MỘT kiểu:
-${hookMenu(['pain', 'savings', 'myth', 'loop'])}
-Cấm câu chung chung kiểu "Đi làm cả tuần mặc gì?", "Cuối tuần đi cà phê mặc gì?", "Món này mặc được mấy kiểu?", "Món này phối với gì?". Chỉ được hỏi "mặc gì?" khi kèm ngách hoặc ràng buộc thật cụ thể.
+HOOK (cảnh 1): viết tự nhiên như NGƯỜI THẬT đăng TikTok, gắn với tâm trạng đời thường, dịp cụ thể hoặc nỗi ngại thật của món đồ (CHỦ ĐỀ có nêu dịp thì bám đúng dịp đó; không nêu thì ưu tiên dịp gần nhất trong MÙA VỤ). Chọn MỘT kiểu:
+${hookMenu(['mood', 'pain', 'savings', 'myth', 'loop'])}
+Cấm câu nhạt kiểu quảng cáo/bài báo ("Gợi ý outfit đi làm", "Món này phối với gì?").
 ${HOOK_LOOKS} Đặt showsProduct là true ở cảnh 1 (nhân vật mặc sẵn món chính ghép với đồ ở nhà). Lời đáp là look 1, hiện ra ngay ở cảnh 2 với đầy đủ trang phục, giày, tóc và phụ kiện.`;
 
 // Kiểu showcase 1 set/brand: chốt đơn (100% video affiliate AI, không dùng ảnh/clip quay thật).
 const SHOWCASE_GOAL = `MỤC TIÊU: chốt đơn và kéo bình luận cho video affiliate AI. Người xem đã quan tâm tới set đồ này phải thấy rõ cú biến hình "ở nhà → lên đồ", form mặt trước, độ rủ và form nghiêng/sau để tin vào dáng mặc thật. Sản phẩm chính là sản phẩm đầu tiên trong mục SẢN PHẨM (thường là một set hoặc một món của MỘT brand); không có sản phẩm thì bạn tự chọn một set hợp chủ đề.
 
-HOOK (cảnh 1): ngách càng hẹp càng tốt (nỗi ngại thật về dáng/màu, vùng miền, thời tiết, dịp trong MÙA VỤ, phong thủy, hoặc dáng người nếu "Điểm được nói" có ghi). Chọn MỘT kiểu:
-${hookMenu(['niche', 'pain', 'loop', 'myth'])}
+HOOK (cảnh 1): viết ngắn, đời thường, tự nhiên như người thật (thả mood mùa vụ, ngách vùng miền/thời tiết/dịp trong MÙA VỤ, hoặc nỗi ngại thật về dáng/màu). Chọn MỘT kiểu:
+${hookMenu(['mood', 'niche', 'pain', 'loop', 'myth'])}
 Không mở đầu bằng tên brand hay giá.
 ${HOOK_SHOWCASE} Đặt showsProduct là false ở cảnh 1 (cảnh 1 chỉ mặc nguyên bộ đồ ở nhà, chưa mặc set sản phẩm).`;
 
 const LOOKS_TEXT = 'các cảnh look ("content") ĐỂ TRỐNG chuỗi "" (không chèn chữ lên đầu từng look để khung hình sạch và người xem tập trung ngắm trọn bộ đồ — app đã tự gắn nhãn OOTD + LOOK N ở cạnh trái, kèm tag ngắn nếu video có trục chủ đề). Nếu có cảnh cuối "product", để trống "" hoặc ghi cực ngắn 2–4 từ về chi tiết vải/cúc thật có trong "Điểm được nói".';
 const SHOWCASE_TEXT = 'cảnh 2 và 3 ("content") ĐỂ TRỐNG chuỗi "" (chỉ giữ chữ hook ở đầu, nhãn OOTD/brand ở cạnh trái và câu mời bình luận ở 1,5 giây cuối để khung hình thoáng sạch, không rối mắt).';
-const fixedExtra = (speaker: string) => `tag: nhãn chủ đề tối đa 3 từ VIẾT HOA hiện cạnh hông cho từng cảnh "content", dùng khi video có một trục chủ đề rõ để người xem lướt vẫn hiểu logic phối (mùa: "XUÂN", "HẠ", "THU", "ĐÔNG"; dịp: "ĐI LÀM", "ĐI CHƠI", "TẾT"; chuyển mùa: "THU/ĐÔNG → TẾT"); không có trục thì để chuỗi rỗng. ctaText: tối đa 9 từ, hiện ở 1,5 giây cuối ngay trên video (vì đa số người xem không đọc caption), không emoji. ${commentTriggers(speaker)}`;
+const fixedExtra = (speaker: string) => `tag: nhãn chủ đề tối đa 3 từ VIẾT HOA hiện cạnh hông cho từng cảnh "content", dùng khi video có một trục chủ đề rõ để người xem lướt vẫn hiểu logic phối (mùa: "XUÂN", "HẠ", "THU", "ĐÔNG"; dịp: "ĐI LÀM", "ĐI CHƠI", "TẾT"; chuyển mùa: "THU/ĐÔNG → TẾT"); không có trục thì để chuỗi rỗng. ctaText: 1 câu siêu ngắn tối đa 8 từ hiện ở 1,5 giây cuối ngay trên video, giọng đời thường tự nhiên như nhắn bạn bè (có thể kèm 0–1 emoji, hoặc để chuỗi rỗng "" nếu video kết gọn tự nhiên hơn). ${commentTriggers(speaker)}`;
 
 const ACCESSORIES_SAFE = `Phụ kiện bắt buộc đủ 4 lớp chuẩn lookbook Pinterest / Seoul / Douyin (tôn outfit lên tầm stylist nhưng TUYỆT ĐỐI không che mặt trước món chính):
   - Tóc & phụ kiện đầu: đổi kiểu rõ rệt giữa các look (búi thấp kẹp càng cua bóng, buộc nửa đầu thắt nơ ruy băng mảnh, tóc xõa cài kính râm oval trên đầu, tết lệch thấp, đội mũ beret / mũ lưỡi trai vải washed) — LUÔN giữ đúng màu tóc gốc của nhân vật.
@@ -186,6 +187,7 @@ export const ScriptSchema = z.object({
     tag: z.string().max(40).optional().catch(undefined),
   })).min(2).max(10),
   caption: z.string().max(2200),
+  captionOptions: z.array(z.string().max(300)).max(5).optional().catch([]),
   hashtags: z.array(z.string().max(60)).max(15),
   ctaText: z.string().max(80).optional().catch(undefined),
   hookOptions: z.array(z.string().max(150)).max(5).optional().catch([]),
@@ -264,13 +266,13 @@ export function buildHookVideoPrompt(
 const EXAMPLE: Script = {
   title: 'Tiêu đề ngắn cho video',
   hookOptions: [
-    'Mặc áo babydoll hay bị *giống bầu*?',
-    'Mua gì mặc cả *Noel lẫn Tết*?',
-    '10 điểm cho chiếc áo này, *vì*…',
+    'Sáng nay *lười phối* mà vẫn muốn xinh 🤭',
+    'Ai kêu mặc babydoll là *giống bầu* 👀',
+    'Mua 1 lần mặc từ *Noel qua Tết* luôn 🧧',
   ],
   scenes: [
     {
-      purpose: 'hook', seconds: 3.7, onScreenText: 'Mặc áo babydoll hay bị *giống bầu*?', subText: '',
+      purpose: 'hook', seconds: 3.7, onScreenText: 'Ai kêu mặc babydoll là *giống bầu* 👀', subText: '',
       videoPrompt: `${FRAME_EN} Wearing the hero babydoll top comically paired with loose pastel floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals. Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.2s she bounces her knees crisply to the beat while rolling her wrists in a fluid TikTok hand-wave across chest level with a playful smile; from 1.2 to 2.6s she sways her shoulders and hips rhythmically to the build-up beat with a cheeky amused expression; from 2.6 to 3.5s she opens both arms wide to her sides with a crisp wink right on the beat drop.`,
       showsProduct: true, mediaSource: 'flow', stylingNote: 'paired comically with loose pastel pink floral pajama shorts, clear glasses, a pink hair roller in her bangs, and black slide sandals', stylingSummary: '', palette: [], tag: '',
     },
@@ -284,21 +286,26 @@ const EXAMPLE: Script = {
       tag: 'ĐI CAFE',
     },
   ],
-  caption: 'Áo dáng babydoll chỉ cần chọn sai quần là dễ bị phồng ngay.\nCông thức của Mia: thả vạt với quần ống đứng để cân lại phần thân dưới.\nĐi gặp bạn cũ cuối tuần: chốt Look 1 hay Look 2 cho đỡ sến?',
+  caption: 'Ai kêu mặc babydoll là giống bầu đâu bước ra đây coi 👀',
+  captionOptions: [
+    'Ai kêu mặc babydoll là giống bầu đâu bước ra đây coi 👀',
+    'Sáng nay thay tới bộ thứ 3 mới chịu ra khỏi nhà 😂',
+    'Mấy bà ưng bộ nào nhất á, tui phân vân 1 với 2 quá trờiii',
+  ],
   hashtags: ['phoido', 'mixandmatch', 'miamacgi'],
-  ctaText: 'Team gọn gàng (Look 1) hay team điệu (Look 2)?',
+  ctaText: 'Mấy bà ưng bộ mấy nhất á? 👀',
 };
 
 const SHOWCASE_EXAMPLE: Script = {
   title: 'Set đồ Tết miền Nam',
   hookOptions: [
-    'Tết *miền Nam* mặc gì cho mát mà vẫn sang?',
-    'Nàng *mệnh Kim* Tết không mặc áo dài?',
-    '10 điểm cho set này, *vì*…',
+    'Nôn *Tết* chưaaaa 🧧',
+    'Tết *miền Nam* mặc vầy mát rượi nè ✨',
+    '10đ cho set này, *vì*…',
   ],
   scenes: [
     {
-      purpose: 'hook', seconds: 3.5, onScreenText: 'Tết *miền Nam* mặc gì cho mát mà vẫn sang?', subText: '',
+      purpose: 'hook', seconds: 3.5, onScreenText: 'Nôn *Tết* chưaaaa 🧧', subText: '',
       videoPrompt: `${FRAME_EN} Wearing ${HOME_OUTFIT_EN}. Feet lightly planted in place with her face oriented straight toward the camera: from 0 to 1.1s she immediately raises one hand near face height for a crisp rhythmic TikTok wave while extending her other arm lightly to her side with a bright playful smile; from 1.1 to 2.5s she transitions into an upbeat in-place knee bounce and shoulder sway with a cheeky grin; from 2.5 to 3.5s she tilts her head with a crisp wink and opens both hands outward right on the beat drop.`,
       showsProduct: false, mediaSource: 'flow', stylingNote: '', stylingSummary: '', palette: [], tag: '',
     },
@@ -312,9 +319,14 @@ const SHOWCASE_EXAMPLE: Script = {
       tag: 'TẾT',
     },
   ],
-  caption: 'Tết miền Nam mặc nhiều lớp vừa nóng vừa bí.\nCông thức gọn nhẹ của Mia: chọn set cùng tông phối giày mũi nhọn và túi nhỏ.\nĐi chúc Tết họ hàng hay đi cà phê mùng 2: bạn mặc set này dịp nào?',
+  caption: 'Nôn Tết chưaaaa 🧧',
+  captionOptions: [
+    'Nôn Tết chưaaaa 🧧',
+    'Tết miền Nam mặc nhẹ nhàng vầy cho mát nè mấy bà ✨',
+    'Đi chúc Tết mặc set này ổn áp chưa cả nhàaa 🫶',
+  ],
   hashtags: ['phoido', 'setdo', 'miamacgi'],
-  ctaText: 'Bạn mặc set này đi chúc Tết hay đi chơi?',
+  ctaText: 'Mặc set này đi mùng mấy hợp nhất? 🧧',
 };
 
 /** Lệnh cho AI. `forChat` thêm mẫu JSON để dán vào chatbot (Gemini API đã nhận khuôn qua schema). */
@@ -366,7 +378,7 @@ CHỦ ĐỀ: ${o.topic}
 MÙA VỤ: hôm nay là ${ddmmyyyy(today)}.${occasions.length ? ` Các dịp sắp tới: ${occasions.join(', ')}. CHỦ ĐỀ không nêu dịp thì ưu tiên dịp gần nhất hợp với món đồ.` : ''}
 BỐI CẢNH: ${o.setting.trim() || (fixed ? DEFAULT_ROOM_VI : 'bạn tự chọn một bối cảnh hợp với chủ đề và trang phục')}. Giữ cùng một bối cảnh (hoặc các góc của cùng một nơi) qua mọi cảnh để video liền mạch.
 NHÂN VẬT: ${o.character ? `${o.character.name} — người mẫu ảo do AI tạo, trông như người thật, xuất hiện trong clip. ${o.character.description}` : 'không có nhân vật; clip chỉ có cảnh vật và sản phẩm.'}
-GIỌNG VĂN: xưng "${speaker}", gọi người xem là "bạn" hoặc "tụi mình". Gần gũi, thẳng thắn, hơi lém lỉnh như cô bạn có gu đang đứng trước tủ đồ — KHÔNG viết giọng quảng cáo hay bài báo. Nên dùng: "công thức", "phối", "chốt", "đổi ý", "mặc lại". Cấm tuyệt đối: "cực xinh", "siêu hot", "must-have", "hack dáng", "sang chảnh", "chanh sả", "siêu phẩm", "đỉnh của chóp", "nàng thơ", "gái xinh", "xem ngay", "mua ngay". Không chê cơ thể (viết "muốn chân trông dài hơn / nhìn gọn eo hơn", không viết "che khuyết điểm chân ngắn / béo bụng").
+GIỌNG VĂN: xưng "${speaker}" / "tui" / "mình", gọi người xem là "mấy bà", "bạn" hoặc "cả nhà". Tự nhiên, đời thường, gần gũi như NGƯỜI THẬT đang đăng TikTok tán gẫu với bạn thân — KHÔNG viết kiểu AI sách giáo khoa, bài báo hay quảng cáo. Khuyến khích khẩu ngữ duyên (kéo dài âm nhẹ khi vui như "Nôn Tết chưaaaa", "ổn áp", "đỡ dừ", "nè", "haaa", "quá trờiii"). Cấm tuyệt đối: "công thức của ${speaker}", "cực xinh", "siêu hot", "must-have", "hack dáng", "sang chảnh", "chanh sả", "siêu phẩm", "đỉnh của chóp", "nàng thơ", "gái xinh", "xem ngay", "mua ngay". Không chê cơ thể (viết "muốn chân trông dài hơn / nhìn gọn eo hơn", không viết "che khuyết điểm chân ngắn / béo bụng").
 SẢN PHẨM:
 ${product || '(không có)'}
 
@@ -379,7 +391,7 @@ CÂU CHUYỆN: ${STYLE_STORY[o.style]} ${story}
 ${looks ? `\n${STYLIST_LOOKS}\n` : showcase ? `\n${STYLIST_SHOWCASE}\n` : ''}
 YÊU CẦU:
 1. ${req1}
-2. onScreenText: tiếng Việt, đọc nhanh được, không viết hoa toàn bộ, giọng nói chuyện với bạn, không dùng giọng quảng cáo ("cực xinh", "siêu hot", "xem ngay", "mua ngay"), giữ chữ gọn sạch (không lạm dụng emoji). Cảnh 1 tối đa ${fixed ? 9 : 7} từ, đặt 1 hoặc 2 từ khóa đắt nhất trong dấu sao để app tô màu (ví dụ "3 góc *sống ảo* ở Hội An"); ${looks ? LOOKS_TEXT : showcase ? SHOWCASE_TEXT : 'các cảnh khác tối đa 10 từ, không dùng dấu sao. Cảnh cuối là công thức phối viết dạng "món A + món B + món C". Có thể để trống ở cảnh nhảy.'}${fixed ? ' Riêng trường subText (chữ bồi ở nửa sau cảnh 1, tối đa 6 từ, không dấu sao): KHÔNG phải video nào cũng cần — mặc định để chuỗi rỗng ""; CHỈ điền khi câu Hook là dạng 2 nhịp cần lật/bồi (VD Hook "\'Áo hồng chỉ đi với trắng\'…" → subText "Đúng, nhưng chưa đủ"); các cảnh khác luôn để "".' : ''}
+2. onScreenText: tiếng Việt tự nhiên như NGƯỜI THẬT gõ trực tiếp trên CapCut/TikTok — đọc lướt 1 giây là dính, không viết hoa toàn bộ, không mùi AI hay văn quảng cáo ("cực xinh", "siêu hot", "xem ngay", "mua ngay"), có thể kèm 0–1 emoji duyên ở cuối nếu hợp mood. Cảnh 1 tối đa ${fixed ? 9 : 7} từ, đặt 1 hoặc 2 từ khóa đắt nhất trong dấu sao để app tô màu (ví dụ "Nôn *Tết* chưaaaa 🧧" hoặc "Ai kêu mặc babydoll là *giống bầu* 👀"); ${looks ? LOOKS_TEXT : showcase ? SHOWCASE_TEXT : 'các cảnh khác tối đa 10 từ, không dùng dấu sao. Cảnh cuối là gợi ý phối ngắn dạng "món A + món B + món C". Có thể để trống ở cảnh nhảy.'}${fixed ? ' Riêng trường subText (chữ bồi ở nửa sau cảnh 1, tối đa 6 từ, không dấu sao): KHÔNG phải video nào cũng cần — mặc định để chuỗi rỗng ""; CHỈ điền khi câu Hook là dạng 2 nhịp cần lật/bồi (VD Hook "\'Áo hồng chỉ đi với trắng\'…" → subText "Đúng, nhưng chưa đủ"); các cảnh khác luôn để "".' : ''}
 3. Chỉ nói về sản phẩm bằng "Điểm được nói". Tuyệt đối không nêu điều trong "Không được nói". Không bịa giá, khuyến mãi, chất liệu, số liệu hay đánh giá, kể cả tính từ về cảm giác khi mặc ("mát", "mềm", "tôn dáng") nếu "Điểm được nói" không ghi. Có sản phẩm thì sản phẩm là lời giải cho câu hỏi; chữ trên màn hình không mở đầu bằng tên hay giá sản phẩm.
 4. Không viết rằng nhân vật đã mua, đã mặc thử hay đã dùng sản phẩm thật. Nhân vật chỉ gợi ý, minh họa cách phối.
 5. videoPrompt: tiếng Anh, mô tả MỘT clip theo đúng số giây của cảnh: góc máy theo định dạng trên, động tác cụ thể theo thứ tự, trang phục (bám đúng "visualSpec" nếu có và "Điểm được nói"), bối cảnh, ánh sáng. ${looks
@@ -388,8 +400,16 @@ YÊU CẦU:
     : 'Hành động đã diễn ra ngay từ khung hình đầu tiên (đang bước, đang cầm, đang cài nút); không mở bằng tư thế đứng yên, không tạo dáng nhìn máy. Mỗi clip được tạo riêng nên Flow không nhớ cảnh trước: các cảnh cùng một bộ đồ phải tả trang phục bằng đúng một câu giống hệt nhau (cùng món, cùng màu); khi sửa một bộ đồ thì vẫn là món cũ, chỉ đổi cách mặc. Hai cảnh liền nhau phải khác cỡ cảnh (toàn thân, trung cảnh, cận tay và vải). Bối cảnh có đồ đạc đời thường, không phải phòng trống như studio. Cảnh 1: toàn thân hoặc trung cảnh, chừa trống phần tư phía trên khung hình, trên đầu nhân vật, để đặt chữ.'} Gọi nhân vật là "the woman"/"the man", KHÔNG mô tả khuôn mặt hay vóc dáng trong videoPrompt (app tự thêm).${fixed ? ' Trong videoPrompt luôn giữ ánh sáng trung tính để không sai lệch màu quần áo thật.' : ''} Không có chữ trên hình, không lời thoại.
 6. showsProduct: true nếu nhân vật mặc hoặc cầm sản phẩm trong cảnh.
 7. mediaSource, stylingNote, stylingSummary & palette: ${showcase ? 'mediaSource luôn là "flow" cho cả 3 cảnh (không dùng "real_photo").' : 'mediaSource là "flow" cho các cảnh tạo bằng Google Flow, "real_photo" cho cảnh cận chất vải thật.'} stylingNote là chuỗi tiếng Anh ngắn ${looks ? 'cho cảnh "content": đủ cả 4 lớp theo LUẬT STYLIST (quần/váy phối kèm + giày + túi đặt bên hông + kiểu tóc giữ nguyên màu tóc + 1–2 phụ kiện nhỏ không che áo); cho cảnh "hook": tả cách mặc sẵn món chính ghép với đồ ở nhà (kính cận, lô cuốn mái, dép lê, quần/áo ngủ hoa nhí tùy món chính)' : showcase ? 'cho cảnh 2 và 3: đủ giày, túi đặt bên hông, kiểu tóc và phụ kiện nhỏ hợp bảng màu set đồ (giống nhau ở cảnh 2 và 3); cho cảnh "hook": để chuỗi rỗng "" (vì dùng thẳng ảnh ở nhà có sẵn, không ghép set sản phẩm)' : 'mô tả các món phối kèm, giày, túi và kiểu tóc/phụ kiện cho cảnh "content"'} để ghép ảnh khung đầu (Try-On); các cảnh khác để chuỗi rỗng "". stylingSummary: tóm tắt đúng bộ đồ & phụ kiện đó bằng tiếng Việt ngắn gọn (1 dòng) cho mỗi cảnh "content" để người dùng duyệt gu trước khi tạo ảnh (cảnh khác để ""). palette: mảng 2–3 mã màu hex "#RRGGBB" chủ đạo của look đó cho cảnh "content" (cảnh khác để []).
-8. caption: tiếng Việt, tối đa 300 ký tự, viết 2–3 dòng ngắn (xuống dòng bằng \\n) đúng giọng ${speaker} / bạn. Dòng đầu (tối đa 12 từ, phần hiện trước chữ "xem thêm"): một nhận định thẳng thắn, nỗi ngại thật ai cũng gặp, hoặc từ khóa người ta hay tìm (ví dụ "Áo babydoll chỉ cần chọn sai quần là dễ bị phồng ngay"). Cấm mở bằng câu tả lại video ("Cùng ${speaker} dạo…", "Outfit hôm nay…", "Đi X mặc gì?"). Dòng hai: MỘT công thức/mẹo tỷ lệ dùng được ngay hoặc thông tin thật từ "Điểm được nói" (tuyệt đối không tự bịa số đo, chất liệu hay bảng size). Dòng ba: ${commentTriggers(speaker)} Không xin thả tim/follow, không hối mua. hashtags: 3–8 từ khóa, không dấu, không có ký tự #.
-9. title: tên ngắn cho video. hookOptions: mảng đúng 3 phương án chữ mở đầu (cảnh 1) theo 3 hướng tâm lý KHÁC NHAU (1: nỗi ngại thật của chính món đồ hoặc phá định kiến; 2: đa dụng / ngách thời điểm; 3: bỏ lửng gây tò mò). Mỗi câu tối đa ${fixed ? 9 : 7} từ, có 1–2 từ khóa đắt nhất trong *dấu sao*, không emoji. Lấy câu mạnh nhất làm scenes[0].onScreenText.
+8. caption & captionOptions: viết như NGƯỜI THẬT đăng TikTok/Reels ngẫu hứng — NGẮN, CÓ HỒN, ĐỜI THƯỜNG, KHÔNG MÙI AI.
+   - Độ dài: chỉ 1 câu thật ngắn (3–15 từ; tối đa 2 dòng ngắn nếu kể chuyện đời thường), tối đa 140 ký tự. Có thể dùng khẩu ngữ tự nhiên của người Việt trẻ (kéo dài âm nhẹ như "Nôn Tết chưaaaa", "quá trờiii", "haaa", xưng "tui"/"mình", gọi "mấy bà"/"cả nhà"/"bạn", kèm 0–1 emoji duyên nếu hợp).
+   - CẤM TUYỆT ĐỐI giọng AI rập khuôn: CẤM viết 3 đoạn kiểu bài luận, CẤM "Công thức của ${speaker}: …", CẤM phân tích dài dòng ("[Món X] chỉ cần chọn sai… là dễ bị…"), CẤM tóm tắt lại video, CẤM câu hỏi khảo sát cứng nhắc, CẤM xin tim/follow hay hối mua.
+   - captionOptions: mảng đúng 3 phương án theo 3 màu sắc KHÁC NHAU để không bị 1 màu:
+     (1) Siêu ngắn thả mood / bắt cảm xúc (3–7 từ, VD: "Nôn Tết chưaaaa 🧧", "Mê cái màu này xỉu ✨", "Mùa này mặc vầy là vừa đẹp nè").
+     (2) Đời thường / tự thú lém lỉnh (VD: "Sáng nay thay tới bộ thứ 3 mới chịu ra khỏi nhà 😂", "Ai kêu mặc babydoll giống bầu đâu bước ra đây coi 👀").
+     (3) Hỏi chuyện tự nhiên như nhắn bạn thân (VD: "Chấm điểm hộ tui set này với mấy bà ơi 🫶", "Phân vân 2 với 3 quá trờiii, mấy bà chọn bộ nào?").
+   - Lấy câu tự nhiên, bắt cảm xúc nhất trong 3 câu làm caption chính.
+   - hashtags: 3–8 từ khóa, không dấu, không có ký tự #.
+9. title: tên ngắn cho video. hookOptions: mảng đúng 3 phương án chữ mở đầu trong video (cảnh 1) theo 3 sắc thái KHÁC NHAU để người dùng chọn (1: siêu ngắn thả mood / đời thường như người thật, VD "Nôn *Tết* chưaaaa 🧧"; 2: đánh trúng nỗi ngại thật hoặc phá định kiến bằng giọng bạn bè; 3: đa dụng / ngách thời điểm hoặc bỏ lửng gây tò mò). Mỗi câu tối đa ${fixed ? 9 : 7} từ, có 1–2 từ khóa đắt nhất trong *dấu sao*, có thể kèm 0–1 emoji duyên. Lấy câu tự nhiên, cuốn nhất làm scenes[0].onScreenText.
 ${walk ? `${WALK_RULES}\n` : ''}${fixed ? `10. ${fixedExtra(speaker)}\n` : ''}${o.forChat ? `\nCHỈ trả về một khối JSON đúng khuôn sau, không giải thích thêm:\n${JSON.stringify(showcase ? SHOWCASE_EXAMPLE : EXAMPLE, null, 2)}` : ''}`;
 }
 
@@ -568,11 +588,13 @@ export function applyScript(d: Draft, s: Script, opts: { brand?: string } = {}):
       tag: fixed ? (x.tag ?? '').trim() : '',
     };
   });
-  const ctaText = fixed ? (s.ctaText?.trim() || (d.style === 'looks' ? 'Team gọn gàng hay team điệu? Comment số look nhé' : 'Đi dịp nào hợp set này nhất? Comment nhé')) : '';
+  const ctaText = fixed ? (s.ctaText?.trim() ?? '') : '';
   const hookFirst = scenes[0]?.text.trim();
   const hookOptions = [...new Set([hookFirst, ...(s.hookOptions ?? []).map((h) => h.trim())].filter(Boolean))].slice(0, 4);
+  const captionFirst = s.caption.trim();
+  const captionOptions = [...new Set([captionFirst, ...(s.captionOptions ?? []).map((c) => c.trim())].filter(Boolean))].slice(0, 4);
   const next: Draft = {
-    ...d, scenes, ctaText, hookOptions, caption: s.caption,
+    ...d, scenes, ctaText, hookOptions, caption: s.caption, captionOptions,
     hashtags: s.hashtags.map((h) => h.replace(/^#+/, '').trim()).filter(Boolean),
   };
   return { ...next, textAuto: true, textClips: buildTextClips(next, opts.brand) };

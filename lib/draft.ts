@@ -11,10 +11,22 @@ export const MOTION_LABELS: Record<Motion, string> = {
   zoom_in: 'Phóng to dần',
   zoom_out: 'Thu nhỏ dần',
   pan_left: 'Lia sang trái',
-  pan_right: 'Lia sang phải',
+  pan_right: 'Lia phải',
   pan_up: 'Lia lên',
   pan_down: 'Lia xuống',
   none: 'Đứng yên',
+};
+
+export const VIDEO_ZOOMS = ['auto', 'hook_buildup', 'zoom_in', 'zoom_out', 'breathe', 'punch_only', 'none'] as const;
+export type VideoZoom = (typeof VIDEO_ZOOMS)[number];
+export const VIDEO_ZOOM_LABELS: Record<VideoZoom, string> = {
+  auto: 'Zoom theo nhịp (tự động)',
+  hook_buildup: 'Zoom vào nén đà (Hook)',
+  zoom_in: 'Đập nhịp + Zoom vào',
+  zoom_out: 'Đập nhịp + Zoom ra',
+  breathe: 'Zoom vào → ra (nhịp thở)',
+  punch_only: 'Chỉ đập nhịp đầu cảnh',
+  none: 'Đứng yên (không zoom)',
 };
 
 export const FITS = ['cover', 'contain'] as const;
@@ -153,6 +165,8 @@ export const SceneSchema = z.preprocess(legacyPrompt, z.object({
   assetId: uuid.nullable(), // null: cảnh chưa có ảnh/clip (vừa được AI viết kịch bản)
   durationFrames: z.number().int().min(FPS / 2).max(FPS * 120),
   motion: z.enum(MOTIONS),
+  /** Hiệu ứng zoom hậu kỳ cho clip video (kiểu CapCut): 'auto' tự chọn theo vị trí & kiểu video. */
+  videoZoom: z.enum(VIDEO_ZOOMS).catch('auto').default('auto'),
   fit: z.enum(FITS),
   text: z.string().max(300).default(''),
   /** Chữ bồi tùy chọn ở nửa sau cảnh Hook (không bắt buộc — để trống nếu câu Hook đã trọn ý). */
@@ -193,6 +207,8 @@ export const DraftSchema = z.object({
   characterId: uuid.nullable().default(null),
   productIds: z.array(uuid).max(10).default([]),
   caption: z.string().max(2200).default(''),
+  /** 3–4 phương án caption ngắn tự nhiên theo nhiều màu sắc để chọn nhanh. */
+  captionOptions: z.array(z.string().max(300)).max(5).default([]),
   hashtags: z.array(z.string().max(60)).max(30).default([]),
 });
 export type Scene = z.infer<typeof SceneSchema>;

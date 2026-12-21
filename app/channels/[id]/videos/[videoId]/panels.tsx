@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea';
 import type { Asset } from '@/lib/db';
 import type { Draft } from '@/lib/draft';
 import { type Prod, PickButton, type RenderInfo, Step } from './editor';
+import { cn } from '@/lib/utils';
 
 export function MusicCard({ music, asset, busy, onChange, onFiles }: {
   music: Draft['music']; asset?: Asset; busy: boolean; onChange: (m: Draft['music']) => void; onFiles: (f: File[]) => void;
@@ -152,7 +153,27 @@ export function PublishCard({ draft, products, onChange }: { draft: Draft; produ
             <Label htmlFor="caption">Caption</Label>
             <Button variant="ghost" size="sm" onClick={() => copy(draft.caption, 'caption')} disabled={!draft.caption}><Copy /> Copy</Button>
           </div>
-          <Textarea id="caption" rows={5} maxLength={2200} value={draft.caption} onChange={(e) => onChange({ caption: e.target.value })} />
+          <Textarea id="caption" rows={3} maxLength={2200} value={draft.caption} onChange={(e) => onChange({ caption: e.target.value })}
+            placeholder="VD: Nôn Tết chưaaaa 🧧" />
+          {draft.captionOptions.length > 1 && (
+            <div className="space-y-1 pt-1">
+              <p className="text-[11px] text-muted-foreground">Đổi nhanh kiểu caption:</p>
+              <div className="flex flex-col gap-1">
+                {draft.captionOptions.map((opt) => {
+                  const active = draft.caption.trim() === opt.trim();
+                  return (
+                    <button key={opt} type="button" onClick={() => onChange({ caption: opt })}
+                      className={cn('rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors',
+                        active
+                          ? 'border-primary bg-primary/10 font-medium text-primary'
+                          : 'border-border bg-background text-muted-foreground hover:border-primary/60 hover:text-foreground')}>
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type Draft, extError, FPS, newScene, newTextClip } from '../lib/draft';
 import { ffmpeg, FFPROBE, type Imported, importFile, probe, run, UserError } from '../lib/media';
-import { assText, buildTimelineAss, burnTextOnVideo, midGrooveSkipSec, renderTimeline } from '../lib/render';
+import { assText, buildTimelineAss, burnTextOnVideo, midGrooveSkipSec, renderTimeline, resolveVideoZoom, transitionSec, videoZoomFilter } from '../lib/render';
 import { hasEmojiOrIcon } from '../lib/text-png';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'studio-test-'));
@@ -171,23 +171,50 @@ describe('dựng video', () => {
     expect(Number(pe.format.duration)).toBeCloseTo(2, 1);
   }, 60_000);
 
-  test('kiểu looks: tự cắt bỏ đoạn đứng đơ đầu clip (Mid-Groove Cut) và chạy Beat-Punch mượt mà ở điểm đổi đồ', async () => {
+  test('kiểu looks & showcase: tự cắt đoạn đầu (Mid-Groove Cut) và dựng hiệu ứng zoom ra/vào hậu kỳ mượt mà bằng FFmpeg', async () => {
     const hookScene = { ...newScene(info('clip.mp4'), 0, 1), purpose: 'hook' as const, durationFrames: Math.round(1.6 * FPS) };
-    const lookScene = { ...newScene(info('clip.mp4'), 1, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
+    const look1 = { ...newScene(info('clip.mp4'), 1, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
+    const look2 = { ...newScene(info('clip.mp4'), 2, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
     // Clip Flow chuẩn 4,01s: cảnh hook 3,7s bỏ ~0,29s đầu; cảnh look 1,8s và 3,3s bỏ đủ 0,4s đầu (không bao giờ lố 4,01s).
     expect(midGrooveSkipSec({ ...hookScene, durationFrames: Math.round(3.7 * FPS) }, 4.011, true)).toBeCloseTo(0.291, 2);
-    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(1.8 * FPS) }, 4.011, true)).toBe(0.4);
-    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3.3 * FPS) }, 4.011, true)).toBe(0.4);
-    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3.8 * FPS) }, 4.011, true)).toBeCloseTo(0.191, 2);
-    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(3 * FPS) }, 2.0, true)).toBe(0);
-    expect(midGrooveSkipSec({ ...lookScene, durationFrames: Math.round(1.8 * FPS) }, 4.011, false)).toBe(0);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.8 * FPS) }, 4.011, true)).toBe(0.4);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3.3 * FPS) }, 4.011, true)).toBe(0.4);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3.8 * FPS) }, 4.011, true)).toBeCloseTo(0.191, 2);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3 * FPS) }, 2.0, true)).toBe(0);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.8 * FPS) }, 4.011, false)).toBe(0);
 
-    const out = f('out-looks-punch.mp4');
-    await renderTimeline({ draft: { style: 'looks', scenes: [hookScene, lookScene], music: null }, files: files() }, out, f('job-looks-punch'));
-    const p = await probe(out);
-    const v = p.streams.find((s) => s.codec_type === 'video')!;
-    expect([v.codec_name, v.width, v.height, v.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
-    expect(Number(p.format.duration)).toBeCloseTo(2.8, 1);
+    // Tự động chọn kiểu zoom theo format: looks (hook_buildup → zoom_in → zoom_out), showcase (hook_buildup → breathe), và tôn trọng chọn tay.
+    expect(resolveVideoZoom(hookScene, 0, 'looks')).toBe('hook_buildup');
+    expect(resolveVideoZoom(look1, 1, 'looks')).toBe('zoom_in');
+    expect(resolveVideoZoom(look2, 2, 'looks')).toBe('zoom_out');
+    expect(resolveVideoZoom(look1, 1, 'showcase')).toBe('breathe');
+    expect(resolveVideoZoom({ ...look1, videoZoom: 'none' }, 1, 'looks')).toBe('none');
+    expect(resolveVideoZoom(look1, 1, 'vlog')).toBe('none');
+    expect(videoZoomFilter('none', 60)).toBeNull();
+    expect(videoZoomFilter('hook_buildup', 60)).toContain('perspective=');
+    // Thời lượng chuyển cảnh mượt: showcase cảnh 2→3 (cùng 1 set đồ) dùng 0,24s, hook→cảnh 2 dùng 0,10s, looks dùng 0,12s.
+    expect(transitionSec(hookScene, look1, 'showcase')).toBe(0.1);
+    expect(transitionSec(look1, look2, 'showcase')).toBe(0.24);
+    expect(transitionSec(look1, look2, 'looks')).toBe(0.12);
+    expect(transitionSec(look1, look2, 'vlog')).toBe(0);
+
+    // Dựng thực tế bằng FFmpeg cho cả looks (Cross-Zoom + xfade) và showcase (3 cảnh + nhạc + xfade mượt cảnh 2→3).
+    const outLooks = f('out-looks-zoom.mp4');
+    await renderTimeline({ draft: { style: 'looks', scenes: [hookScene, look1, look2], music: null }, files: files() }, outLooks, f('job-looks-zoom'));
+    const pLooks = await probe(outLooks);
+    const vLooks = pLooks.streams.find((s) => s.codec_type === 'video')!;
+    expect([vLooks.codec_name, vLooks.width, vLooks.height, vLooks.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
+    expect(Number(pLooks.format.duration)).toBeCloseTo(4.0, 1);
+
+    const outShowcase = f('out-showcase-zoom.mp4');
+    await renderTimeline(
+      { draft: { style: 'showcase', scenes: [hookScene, look1, look2], music: { assetId: imported['music.mp3'].id, volume: 0.7 } }, files: files() },
+      outShowcase,
+      f('job-showcase-zoom'),
+    );
+    const pShow = await probe(outShowcase);
+    expect(pShow.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
+    expect(Number(pShow.format.duration)).toBeCloseTo(4.0, 1);
   }, 60_000);
 });
 

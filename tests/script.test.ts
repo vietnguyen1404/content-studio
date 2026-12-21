@@ -113,7 +113,8 @@ test('kiểu looks (Format A): cố định 3 outfit (3,7s hook + 3×1,8s look +
   expect(p).toContain('Trải đều đúng 3 sắc thái rõ rệt');
   expect(p).toContain('Giáng sinh (24/12)'); // lịch mùa vụ
   expect(p).toContain('Tết Nguyên đán (6/2)');
-  expect(p).toContain('xưng "Mia", gọi người xem là "bạn" hoặc "tụi mình"');
+  expect(p).toContain('xưng "Mia" / "tui" / "mình"');
+  expect(p).toContain('Đời thường / Bắt mood tự nhiên như người thật');
   expect(p).toContain('Nỗi ngại thật của CHÍNH món đồ đó');
   expect(p).toContain('các cảnh look ("content") ĐỂ TRỐNG chuỗi ""');
   expect(p).toContain('LUẬT STYLIST CAO CẤP');
@@ -131,6 +132,8 @@ test('kiểu looks (Format A): cố định 3 outfit (3,7s hook + 3×1,8s look +
   const applied = applyScript({ ...EMPTY_DRAFT, style: 'looks' }, {
     ...script,
     hookOptions: ['Mua 1 mặc *4 mùa*?', 'Mặc blazer sao cho *đỡ già*?', '10 điểm cho chiếc áo này, *vì*…'],
+    caption: 'Nôn Tết chưaaaa 🧧',
+    captionOptions: ['Nôn Tết chưaaaa 🧧', 'Sáng nay thay tới bộ thứ 3 mới chịu ra khỏi nhà 😂'],
     scenes: [
       { purpose: 'hook', seconds: 1.5, onScreenText: 'Mua 1 mặc *4 mùa*?', videoPrompt: 'Hook prompt', showsProduct: false },
       {
@@ -140,6 +143,9 @@ test('kiểu looks (Format A): cố định 3 outfit (3,7s hook + 3×1,8s look +
     ],
   });
   expect(applied.hookOptions).toEqual(['Mua 1 mặc *4 mùa*?', 'Mặc blazer sao cho *đỡ già*?', '10 điểm cho chiếc áo này, *vì*…']);
+  expect(applied.captionOptions).toEqual(['Nôn Tết chưaaaa 🧧', 'Sáng nay thay tới bộ thứ 3 mới chịu ra khỏi nhà 😂']);
+  expect(p).toContain('viết như NGƯỜI THẬT');
+  expect(p).toContain('Nôn Tết chưaaaa');
   const lookScene = applied.scenes[1];
   expect(lookScene.stylingNote).toBe('black mini skirt');
   expect(lookScene.stylingSummary).toBe('Chân váy chữ A đen + Mary Jane');

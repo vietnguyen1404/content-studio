@@ -16,7 +16,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { Asset } from '@/lib/db';
-import { FIT_LABELS, FITS, FPS, isFixedTiming, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type RefOutfitMode, type Scene, type Style } from '@/lib/draft';
+import { FIT_LABELS, FITS, FPS, isFixedTiming, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type RefOutfitMode, type Scene, type Style, VIDEO_ZOOM_LABELS, VIDEO_ZOOMS, type VideoZoom } from '@/lib/draft';
 import type { OutfitImageItem } from '@/lib/outfit-query';
 import { buildHookVideoPrompt, detectHookMotion, flowSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, HOOK_MOTION_PRESETS, type HookMotionId, outfitSearchUrls } from '@/lib/script';
 import { cn } from '@/lib/utils';
@@ -194,7 +194,12 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
 
           {asset && (
             <div className="flex flex-wrap gap-2">
-              {!clip && (
+              {clip ? (
+                <Select value={scene.videoZoom ?? 'auto'} onValueChange={(v) => onChange({ videoZoom: v as VideoZoom })}>
+                  <SelectTrigger size="sm" aria-label="Hiệu ứng zoom"><SelectValue /></SelectTrigger>
+                  <SelectContent>{VIDEO_ZOOMS.map((z) => <SelectItem key={z} value={z}>{VIDEO_ZOOM_LABELS[z]}</SelectItem>)}</SelectContent>
+                </Select>
+              ) : (
                 <Select value={scene.motion} onValueChange={(v) => onChange({ motion: v as Scene['motion'] })}>
                   <SelectTrigger size="sm" aria-label="Chuyển động"><SelectValue /></SelectTrigger>
                   <SelectContent>{MOTIONS.map((m) => <SelectItem key={m} value={m}>{MOTION_LABELS[m]}</SelectItem>)}</SelectContent>
