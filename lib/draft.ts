@@ -40,15 +40,18 @@ const uuid = z.uuid();
 export const STYLES = ['dance', 'vlog', 'walk', 'looks', 'showcase'] as const;
 export type Style = (typeof STYLES)[number];
 export const STYLE_LABELS: Record<Style, string> = {
-  dance: 'Nhảy theo trend TikTok', vlog: 'Daily vlog', walk: 'Dạo phố khoe outfit',
-  looks: 'Biến hình nhiều look (kéo reach)', showcase: 'Showcase 1 set/brand (chốt đơn)',
+  looks: 'Stylist 3 Bản Phối (Mặc cơ bản → Phối có gu)',
+  showcase: 'Showcase 1 Set (Phòng thay đồ nắng ấm)',
+  walk: 'Dạo phố thực tế (Mẹo chọn đồ theo điểm đến)',
+  vlog: 'Daily Stylist Vlog (Thử & chốt outfit)',
+  dance: 'Chuyển động theo nhịp nhạc',
 };
 /** Kiểu cắt cảnh theo thời lượng cố định của kịch bản: chỉ lấy phần đầu của clip Flow, không theo độ dài clip. */
 export const FIXED_TIMING_STYLES: readonly Style[] = ['looks', 'showcase'];
 export const isFixedTiming = (s: Style) => FIXED_TIMING_STYLES.includes(s);
-/** Khoảng tổng thời lượng nên có (giây). Kiểu đổi đồ/showcase: 10–18 giây như các kênh viral cùng format. */
+/** Khoảng tổng thời lượng nên có (giây). Kiểu đổi đồ/showcase: 8–16 giây nhịp gọn giữ chân kênh AI affiliate. */
 export const STYLE_RANGE: Record<Style, [number, number]> = {
-  dance: [20, 35], vlog: [20, 35], walk: [20, 35], looks: [10, 18], showcase: [10, 18],
+  dance: [12, 20], vlog: [12, 20], walk: [12, 20], looks: [8, 16], showcase: [8, 16],
 };
 export const MEDIA_SOURCES = ['flow', 'real_photo'] as const;
 export const REF_OUTFIT_MODES = ['shop', 'inspo'] as const;
@@ -186,24 +189,27 @@ export const SceneSchema = z.preprocess(legacyPrompt, z.object({
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(3).catch([]).default([]),
   /** Nhãn chủ đề nhỏ cạnh hông (XUÂN, THU/ĐÔNG → TẾT…). */
   tag: z.string().max(40).catch('').default(''),
-  /** Ảnh outfit mẫu (từ shop hoặc Pinterest) để chép nguyên bộ phối sang Mia (Outfit Transfer). */
+  /** Ảnh outfit mẫu (từ shop hoặc Pinterest) để chép nguyên bộ phối sang nhân vật (Outfit Transfer). */
   refOutfitId: uuid.nullable().catch(null).default(null),
-  /** 'shop': ảnh mẫu của chính shop (2 ảnh: Mia + ảnh shop); 'inspo': ảnh phối tham khảo từ Pinterest/shop khác (3 ảnh). */
+  /** 'shop': ảnh mẫu của chính shop (2 ảnh: nhân vật + ảnh shop); 'inspo': ảnh phối tham khảo từ Pinterest/shop khác (3 ảnh). */
   refOutfitMode: z.enum(REF_OUTFIT_MODES).catch('shop').default('shop'),
 }));
+
 export const DraftSchema = z.object({
   scenes: z.array(SceneSchema).max(200),
   textClips: z.array(TextClipSchema).max(200).default([]),
   /** true: lớp chữ do app tự sinh từ kịch bản, tự tính lại khi đổi thời lượng cảnh. Sửa tay trong màn Edit thì thành false. */
   textAuto: z.boolean().default(false),
-  /** Câu kêu gọi bình luận ở 1,5 giây cuối (kiểu looks/showcase). */
+  /** Câu kêu gọi bình luận ở 1,5 giây cuối (mọi kiểu video). */
   ctaText: z.string().max(80).default(''),
   /** 3 phương án hook do AI gợi ý để chọn nhanh ở cảnh mở đầu. */
   hookOptions: z.array(z.string().max(150)).max(5).default([]),
   music: z.object({ assetId: uuid, volume: z.number().min(0).max(1) }).nullable(),
   topic: z.string().max(500).default(''),
-  style: z.enum(STYLES).default('vlog'), // kiểu nhảy cần chép động tác từ video mẫu, Flow không làm được (thử 2026-12-12)
+  style: z.enum(STYLES).default('vlog'),
   setting: z.string().max(300).default(''), // bối cảnh do người dùng chọn; trống thì AI tự chọn
+  /** true: review ở ngoài, prompt ghép đồ thay nền ảnh Master bằng `setting`. false: giữ nguyên nền ảnh Master. */
+  outdoor: z.boolean().default(false),
   characterId: uuid.nullable().default(null),
   productIds: z.array(uuid).max(10).default([]),
   caption: z.string().max(2200).default(''),

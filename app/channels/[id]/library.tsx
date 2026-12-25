@@ -200,7 +200,7 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
             <span className="space-y-0.5">
               <span className="block font-medium">Đã cài nhân vật này trong Google Flow</span>
               <span className="block text-xs text-muted-foreground">
-                Prompt ảnh chỉ ghi tên nhân vật; không kèm mô tả và ảnh gốc. Bạn chọn nhân vật trong Flow khi tạo ảnh.
+                Prompt ảnh chỉ ghi tên nhân vật; không kèm mô tả và ảnh gốc (trừ ảnh Master và Ở nhà vẫn kèm mô tả). Bạn chọn nhân vật trong Flow khi tạo ảnh.
               </span>
             </span>
           </Label>
@@ -236,15 +236,15 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
         {config.table === 'character' && (
           <div className="space-y-3 rounded-lg border bg-muted/30 p-3">
             <div className="space-y-0.5">
-              <p className="text-sm font-medium">Ảnh nền & dáng dùng lại (tạo 1 lần trong Google Flow)</p>
+              <p className="text-sm font-medium">Bộ ảnh nền Sunlit Atelier dùng lại (tạo 1 lần trong Google Flow)</p>
               <p className="text-xs text-muted-foreground">
-                Cùng một góc phòng và góc máy cho mọi video đổi đồ / showcase. Copy prompt, tạo một lần ở Flow rồi tải lên đây để tái sử dụng.
+                Chữ ký không gian riêng của kênh: phòng thay đồ nắng ấm (tường kem vệt nắng xiên, sàn gỗ ấm, giá treo đồ tối giản góc sau). Tạo một lần rồi tái sử dụng xuyên suốt mọi video.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <ReusablePhotoSlot
-                label="Ảnh master (nền ghép đồ)"
-                hint="Đứng thẳng, đồ trơn trong phòng quay. Làm Image 1 khi ghép đồ thật."
+                label="Ảnh Master (nền ghép bản phối)"
+                hint="Áo phông trắng trơn + quần suông trung tính trong phòng thay đồ nắng ấm. Làm Image 1 khi ghép các bản phối."
                 asset={masterId ? thumbs[masterId] : undefined}
                 uploading={uploading}
                 onCopyPrompt={() => copy(masterPhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh master')}
@@ -252,11 +252,11 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
                 onClear={() => { setMasterId(null); save({ masterId: null }); }}
               />
               <ReusablePhotoSlot
-                label="Ảnh ở nhà (cảnh mở đầu)"
-                hint="Đồ ngủ, kính cận, lô tóc, cùng góc phòng. Dùng lại cho mọi cảnh hook."
+                label="Ảnh ở nhà Model Off-Duty (cảnh mở đầu)"
+                hint="Áo hai dây croptop gân kem + quần short len tăm cạp cao ôm dáng khoe eo thon & chân dài, tóc kẹp lơi — hút mắt ngay 2 giây đầu."
                 asset={homeId ? thumbs[homeId] : undefined}
                 uploading={uploading}
-                onCopyPrompt={() => copy(homePhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh ở nhà')}
+                onCopyPrompt={() => copy(homePhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh mở đầu Model Off-Duty')}
                 onPick={(f) => setSinglePhoto('homeId', f)}
                 onClear={() => { setHomeId(null); save({ homeId: null }); }}
               />

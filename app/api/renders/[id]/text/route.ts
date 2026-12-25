@@ -30,6 +30,9 @@ export async function POST(req: Request, ctx: RouteContext<'/api/renders/[id]/te
   };
   updateVideo(v.id, { draft: JSON.stringify(nextDraft) });
 
+  // Lần xuất nhớ đúng lớp chữ đang in, để bản làm nét in lại y hệt.
+  const timeline = JSON.stringify({ ...JSON.parse(r.timeline), textClips: body.data.textClips });
+
   const baseRel = cleanBaseRelPath(v.id, r.id, r.output_path);
   const baseAbs = path.join(DATA_DIR, baseRel);
   if (!existsSync(baseAbs)) {
@@ -38,7 +41,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/renders/[id]/te
 
   const active = body.data.textClips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
   if (active.length === 0) {
-    updateRender(r.id, { output_path: baseRel });
+    updateRender(r.id, { output_path: baseRel, timeline });
     cleanOldEditedMp4s(v.id, r.id);
     return Response.json({ output_path: baseRel });
   }
@@ -52,7 +55,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/renders/[id]/te
       path.join(DATA_DIR, editedRel),
       path.join(DATA_DIR, 'tmp', `txt-${r.id}-${Date.now()}`),
     );
-    updateRender(r.id, { output_path: editedRel });
+    updateRender(r.id, { output_path: editedRel, timeline });
     cleanOldEditedMp4s(v.id, r.id, editedFileName);
     return Response.json({ output_path: editedRel });
   } catch (e) {

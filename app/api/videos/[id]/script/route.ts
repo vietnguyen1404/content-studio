@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { characters, products, project, toCharacterInfo, toProductInfo, video } from '@/lib/db';
+import { characters, products, project, recentLooks, toCharacterInfo, toProductInfo, video } from '@/lib/db';
 import { STYLES } from '@/lib/draft';
 import { generate } from '@/lib/gemini';
 import { UserError } from '@/lib/media';
@@ -26,6 +26,7 @@ export async function POST(req: Request, ctx: RouteContext<'/api/videos/[id]/scr
     topic, style, setting, seconds, channel: project(v.project_id)!.name, forChat: true,
     character: c && toCharacterInfo(c),
     products: products(v.project_id).filter((p) => productIds.includes(p.id)).map(toProductInfo),
+    recentLooks: recentLooks(v.project_id, v.id),
   });
   try {
     for (let attempt = 0; ; attempt++) { // đọc lỗi thì thử lại một lần: model đôi khi trả JSON chưa đúng khuôn

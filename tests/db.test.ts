@@ -8,6 +8,7 @@ const dir = mkdtempSync(path.join(tmpdir(), 'studio-db-'));
 const cwd = process.cwd();
 process.chdir(dir);
 const db = await import('../lib/db');
+const { blankScene, EMPTY_DRAFT } = await import('../lib/draft');
 afterAll(() => { process.chdir(cwd); rmSync(dir, { recursive: true, force: true }); });
 
 test('xóa video: xóa cả các lần xuất và file MP4, giữ video khác', () => {
@@ -80,4 +81,14 @@ test('cache kết quả tìm ảnh outfit và danh sách ảnh mẫu dùng gần
   db.updateVideo(v1, { draft: JSON.stringify({ scenes: [{ refOutfitId: 'a1' }, { refOutfitId: 'a2' }] }) });
   db.updateVideo(v2, { draft: JSON.stringify({ scenes: [{ refOutfitId: 'a2' }, { refOutfitId: 'a3' }] }) });
   expect(db.recentRefOutfitIds(p)).toEqual(['a2', 'a3', 'a1']);
+});
+
+test('recentLooks: lấy bản phối của các video gần nhất, bỏ video đang viết và cảnh trùng', () => {
+  const p = db.createProject('Kênh test looks', ['tiktok']);
+  const look = { ...blankScene(), purpose: 'content' as const, stylingSummary: 'Váy đen + túi navy', palette: ['#111111'] };
+  const a = db.createVideo(p, 'A', { ...EMPTY_DRAFT, scenes: [{ ...look, purpose: 'hook', stylingSummary: 'Bản sai' }, look, { ...look }] });
+  const b = db.createVideo(p, 'B', { ...EMPTY_DRAFT, scenes: [{ ...look, stylingSummary: 'Đang viết' }] });
+  db.createVideo(p, 'Trống');
+  expect(db.recentLooks(p, b)).toEqual(['Váy đen + túi navy — #111111']);
+  expect(db.recentLooks(p, a)).toEqual(['Đang viết — #111111']);
 });

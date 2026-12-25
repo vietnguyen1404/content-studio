@@ -1,5 +1,5 @@
 'use client';
-import { Copy, Download, Film, Music, SlidersHorizontal, Square } from 'lucide-react';
+import { Copy, Download, Film, Music, SlidersHorizontal, Sparkles, Square } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
@@ -64,17 +64,17 @@ export function ExportCard({ projectId, videoId, title, initial, save, canStart,
       try {
         const r = await api<RenderInfo>(`/api/renders/${activeId}`);
         setRenders((list) => list.map((x) => (x.id === r.id ? r : x)));
-        if (r.status === 'done') toast.success('Đã xuất xong video');
+        if (r.status === 'done') toast.success(r.enhanced_from ? 'Đã làm nét xong video' : 'Đã xuất xong video');
       } catch { /* thử lại ở lần sau */ }
     }, 1000);
     return () => clearInterval(t);
   }, [activeId]);
 
-  async function start() {
+  async function start(enhancedFrom: string | null = null) {
     try {
-      await save();
-      const { id } = await api<{ id: string }>(`/api/videos/${videoId}/render`, 'POST');
-      setRenders((list) => [{ id, video_id: videoId, status: 'queued', progress: 0, output_path: null, error: null, created_at: new Date().toISOString(), finished_at: null }, ...list]);
+      if (!enhancedFrom) await save();
+      const { id } = await api<{ id: string }>(enhancedFrom ? `/api/renders/${enhancedFrom}/enhance` : `/api/videos/${videoId}/render`, 'POST');
+      setRenders((list) => [{ id, enhanced_from: enhancedFrom, video_id: videoId, status: 'queued', progress: 0, output_path: null, error: null, created_at: new Date().toISOString(), finished_at: null }, ...list]);
     } catch (e) {
       toast.error((e as Error).message);
     }
@@ -90,13 +90,13 @@ export function ExportCard({ projectId, videoId, title, initial, save, canStart,
       <CardContent className="space-y-3">
         {busy(latest) ? (
           <div role="status" className="space-y-2">
-            <p className="text-sm">{latest.status === 'queued' ? 'Đang chờ…' : `Đang xuất… ${latest.progress}%`}</p>
+            <p className="text-sm">{latest.status === 'queued' ? 'Đang chờ…' : latest.enhanced_from ? 'Đang làm nét…' : `Đang xuất… ${latest.progress}%`}</p>
             <Progress value={latest.progress} />
             <Button variant="outline" size="sm" onClick={() => api(`/api/renders/${latest.id}`, 'DELETE').catch(() => {})}><Square /> Dừng</Button>
           </div>
         ) : (
           <>
-            <Button size="lg" className="h-11 w-full text-base" disabled={!canStart} onClick={start}>
+            <Button size="lg" className="h-11 w-full text-base" disabled={!canStart} onClick={() => start()}>
               <Film /> {latest?.status === 'done' ? 'Xuất lại video' : 'Xuất video'}
             </Button>
             {hint && <p className="text-sm text-muted-foreground">{hint}</p>}
@@ -118,6 +118,11 @@ export function ExportCard({ projectId, videoId, title, initial, save, canStart,
                 <a href={download(latest)}><Download /> Tải MP4</a>
               </Button>
             </div>
+            {latest.enhanced_from ? (
+              <p className="text-xs text-muted-foreground">Đây là bản đã làm nét. Bản gốc nằm trong “Các lần xuất trước”.</p>
+            ) : (
+              <Button variant="outline" className="w-full" onClick={() => start(latest.id)}><Sparkles /> Làm nét video</Button>
+            )}
           </div>
         )}
         {older.some((r) => r.status === 'done') && (
@@ -125,7 +130,7 @@ export function ExportCard({ projectId, videoId, title, initial, save, canStart,
             <summary className="cursor-pointer text-muted-foreground">Các lần xuất trước</summary>
             <ul className="mt-2 space-y-1">
               {older.filter((r) => r.status === 'done').map((r) => (
-                <li key={r.id}><a href={download(r)} className="underline">{new Date(r.created_at).toLocaleString('vi-VN')}</a></li>
+                <li key={r.id}><a href={download(r)} className="underline">{new Date(r.created_at).toLocaleString('vi-VN')}{r.enhanced_from && ' (làm nét)'}</a></li>
               ))}
             </ul>
           </details>

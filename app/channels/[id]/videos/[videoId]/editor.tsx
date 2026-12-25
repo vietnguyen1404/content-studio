@@ -26,7 +26,7 @@ export type Prod = ProductInfo & { refIds: string[]; link: string; usedVideoCoun
 type Props = {
   videoId: string; projectId: string; projectName: string; title: string; draft: Draft; assets: Asset[];
   characters: Char[]; products: Prod[]; renders: RenderInfo[]; aiConnected: boolean;
-  searchConnected: boolean; recentRefOutfitIds: string[];
+  searchConnected: boolean; recentRefOutfitIds: string[]; recentLooks: string[];
 };
 export const FLOW_URL = 'https://labs.google/fx/tools/flow';
 
@@ -96,8 +96,8 @@ export function Editor(props: Props) {
         const idx = target ? d.scenes.findIndex((s) => s.id === target) : d.scenes.findIndex((s) => !s.assetId);
         target = undefined;
         if (idx < 0) patchDraft({ scenes: [...d.scenes, newScene(info, d.scenes.length, imageSec)] });
-        // Kiểu đổi đồ / showcase cắt cảnh theo nhịp cố định: giữ độ dài kịch bản, chỉ lấy phần đầu clip 4 giây.
-        else patchDraft({ scenes: d.scenes.map((s, j) => (j === idx ? { ...s, assetId: a.id, ...mediaDefaults(info, j), ...(isFixedTiming(d.style) && { durationFrames: s.durationFrames }) } : s)) });
+        // Cảnh có kịch bản: giữ nhịp kịch bản khi clip Flow dài hơn (khi xuất, app bỏ đoạn khởi động đầu clip).
+        else patchDraft({ scenes: d.scenes.map((s, j) => (j === idx ? { ...s, assetId: a.id, ...mediaDefaults(info, j), ...((isFixedTiming(d.style) || (s.videoPrompt && s.durationFrames < (a.duration_ms ?? 0) / 1000 * FPS)) && { durationFrames: s.durationFrames }) } : s)) });
       } catch (e) {
         toast.error((e as Error).message);
       }
@@ -262,7 +262,7 @@ export function Editor(props: Props) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           <ScriptCard projectId={props.projectId} videoId={props.videoId} channel={props.projectName} draft={draft} aiConnected={props.aiConnected}
-            characters={props.characters} products={productsState} assets={assets}
+            characters={props.characters} products={productsState} assets={assets} recentLooks={props.recentLooks}
             onChange={patchDraft} onTitle={(t) => change({ title: t })} getDraft={() => latest.current.draft} />
 
           <Card>
@@ -291,7 +291,7 @@ export function Editor(props: Props) {
               <ol className="space-y-4">
                 {draft.scenes.map((s, i) => (
                   <SceneCard key={s.id} index={i} scene={s} asset={s.assetId ? assets[s.assetId] : undefined} assets={assets}
-                    projectId={props.projectId} character={character} products={chosen} style={draft.style} setting={draft.setting} topic={draft.topic}
+                    projectId={props.projectId} character={character} products={chosen} style={draft.style} setting={draft.setting} outdoor={draft.outdoor} topic={draft.topic}
                     hookOptions={s.purpose === 'hook' ? draft.hookOptions : []} busy={!!upload}
                     searchConnected={props.searchConnected}
                     recentOutfits={recentOutfits}
@@ -315,11 +315,11 @@ export function Editor(props: Props) {
                     onFiles={(f) => addFiles(f, s.id)} />
                 ))}
               </ol>
-              {fixed && draft.scenes.length > 0 && (
+              {draft.scenes.length > 0 && (
                 <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
                   <Label htmlFor="cta-text" className="text-xs font-medium">Câu mời bình luận ở 1,5 giây cuối (đè lên cảnh cuối, không tốn clip Flow)</Label>
                   <Input id="cta-text" value={draft.ctaText} maxLength={80} className="bg-background text-sm"
-                    placeholder="Ví dụ: Bạn chọn look mấy? Comment số nhé"
+                    placeholder="Ví dụ: Tất niên: team váy hay team quần?"
                     onChange={(e) => patchDraft({ ctaText: e.target.value })} />
                 </div>
               )}

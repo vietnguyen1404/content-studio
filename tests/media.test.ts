@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 import { type Draft, extError, FPS, newScene, newTextClip } from '../lib/draft';
 import { ffmpeg, FFPROBE, type Imported, importFile, probe, run, UserError } from '../lib/media';
-import { assText, buildTimelineAss, burnTextOnVideo, midGrooveSkipSec, renderTimeline, resolveVideoZoom, transitionSec, videoZoomFilter } from '../lib/render';
+import { assText, buildTimelineAss, burnTextOnVideo, enhanceVideo, midGrooveSkipSec, renderTimeline, resolveVideoZoom, transitionSec, videoZoomFilter } from '../lib/render';
 import { hasEmojiOrIcon } from '../lib/text-png';
 
 const dir = mkdtempSync(path.join(tmpdir(), 'studio-test-'));
@@ -45,11 +45,12 @@ describe('thêm tệp', () => {
     expect(imported['rotated.jpg']).toMatchObject({ width: 200, height: 400 });
   });
 
-  test('clip HEVC 25 fps được chuyển về H.264 30 fps, giữ tệp gốc', async () => {
+  test('clip HEVC 25 fps được chuyển về H.264 30 fps chuẩn màu BT.709, giữ tệp gốc', async () => {
     const c = imported['clip.mp4'];
     expect(c.path).toMatch(/normalized\.mp4$/);
     const v = (await probe(path.join(dir, c.path))).streams.find((s) => s.codec_type === 'video')!;
-    expect([v.codec_name, v.r_frame_rate]).toEqual(['h264', '30/1']);
+    expect([v.codec_name, v.r_frame_rate, v.color_space, v.color_transfer, v.color_primaries, v.color_range])
+      .toEqual(['h264', '30/1', 'bt709', 'bt709', 'bt709', 'tv']);
     expect(existsSync(f('clip.mp4'))).toBe(true);
   });
 
@@ -82,6 +83,7 @@ describe('dựng video', () => {
     const p = await probe(out);
     const v = p.streams.find((s) => s.codec_type === 'video')!;
     expect([v.codec_name, v.width, v.height, v.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
+    expect([v.color_space, v.color_transfer, v.color_primaries, v.color_range]).toEqual(['bt709', 'bt709', 'bt709', 'tv']);
     expect(p.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
     expect(Number(p.format.duration)).toBeCloseTo(5, 1); // 1 + 1 + 2 + 1 giây
     expect(progress.at(-1)).toBe(100);
@@ -108,6 +110,27 @@ describe('dựng video', () => {
     const out = f('out-hold.mp4');
     await renderTimeline({ draft: { scenes: [s], music: null }, files: files() }, out, f('job3'));
     expect(Number((await probe(out)).format.duration)).toBeCloseTo(3, 1);
+  }, 60_000);
+
+  test('làm nét video đã xuất: hình nét hơn, giữ khung, số khung hình và tiếng', async () => {
+    const [src, out] = [f('soft.mp4'), f('sharp.mp4')];
+    await ffmpeg(['-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30', '-f', 'lavfi', '-i', 'sine', '-t', '0.5',
+      '-vf', 'gblur=sigma=2,format=yuv420p', '-c:v', 'libx264', '-crf', '12', '-c:a', 'aac', src]);
+    await enhanceVideo(src, out);
+    const [a, b] = [await probe(src), await probe(out)];
+    const v = b.streams.find((s) => s.codec_type === 'video')!;
+    expect([v.codec_name, v.width, v.height, v.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
+    expect(b.streams.some((s) => s.codec_type === 'audio')).toBe(true);
+    expect(Number(b.format.duration)).toBeCloseTo(Number(a.format.duration), 1);
+    // Độ nét = độ sáng trung bình của ảnh viền cạnh.
+    const edges = async (file: string) => {
+      const raw = f(`${path.basename(file)}.gray`);
+      await ffmpeg(['-i', file, '-frames:v', '1', '-vf', 'format=gray,sobel', '-f', 'rawvideo', raw]);
+      const px = readFileSync(raw);
+      return px.reduce((s, x) => s + x, 0) / px.length;
+    };
+    expect(await edges(out)).toBeGreaterThan((await edges(src)) * 1.05);
+    await expect(enhanceVideo(f('khong-co.mp4'), f('fail.mp4'))).rejects.toThrow();
   }, 60_000);
 
   test('dừng giữa chừng: không để lại tệp dở', async () => {
@@ -167,6 +190,7 @@ describe('dựng video', () => {
     const pe = await probe(emojiOut);
     const ve = pe.streams.find((s) => s.codec_type === 'video')!;
     expect([ve.codec_name, ve.width, ve.height]).toEqual(['h264', 1080, 1920]);
+    expect([ve.color_space, ve.color_transfer, ve.color_primaries, ve.color_range]).toEqual(['bt709', 'bt709', 'bt709', 'tv']);
     expect(pe.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
     expect(Number(pe.format.duration)).toBeCloseTo(2, 1);
   }, 60_000);
@@ -175,13 +199,16 @@ describe('dựng video', () => {
     const hookScene = { ...newScene(info('clip.mp4'), 0, 1), purpose: 'hook' as const, durationFrames: Math.round(1.6 * FPS) };
     const look1 = { ...newScene(info('clip.mp4'), 1, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
     const look2 = { ...newScene(info('clip.mp4'), 2, 1), purpose: 'content' as const, durationFrames: Math.round(1.2 * FPS) };
-    // Clip Flow chuẩn 4,01s: cảnh hook 3,7s bỏ ~0,29s đầu; cảnh look 1,8s và 3,3s bỏ đủ 0,4s đầu (không bao giờ lố 4,01s).
-    expect(midGrooveSkipSec({ ...hookScene, durationFrames: Math.round(3.7 * FPS) }, 4.011, true)).toBeCloseTo(0.291, 2);
-    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.8 * FPS) }, 4.011, true)).toBe(0.4);
-    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3.3 * FPS) }, 4.011, true)).toBe(0.4);
+    // Clip Flow chuẩn 4,01s: cảnh hook 2,2s bỏ trọn 0,8s khởi động đơ ở đầu; cảnh look 1,9s bỏ trọn 0,75s; cảnh look cuối 3,4s bỏ ~0,59s (không bao giờ lố 4,01s).
+    expect(midGrooveSkipSec({ ...hookScene, durationFrames: Math.round(2.2 * FPS) }, 4.011, true)).toBe(0.8);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.9 * FPS) }, 4.011, true)).toBe(0.75);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3.4 * FPS) }, 4.011, true)).toBeCloseTo(0.591, 2);
     expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3.8 * FPS) }, 4.011, true)).toBeCloseTo(0.191, 2);
     expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(3 * FPS) }, 2.0, true)).toBe(0);
-    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.8 * FPS) }, 4.011, false)).toBe(0);
+    expect(midGrooveSkipSec({ ...look1, durationFrames: Math.round(1.9 * FPS) }, 4.011, false)).toBe(0);
+    // Vlog/dạo phố/nhảy: chỉ cắt cảnh có prompt Flow, clip người dùng tự quay giữ nguyên điểm bắt đầu.
+    expect(midGrooveSkipSec({ ...look1, videoPrompt: 'she turns', durationFrames: 3 * FPS }, 4.011, false)).toBe(0.75);
+    expect(midGrooveSkipSec({ ...look1, purpose: 'cta', videoPrompt: 'she turns', durationFrames: 3.5 * FPS }, 4.011, false)).toBeCloseTo(0.491, 2);
 
     // Tự động chọn kiểu zoom theo format: looks (hook_buildup → zoom_in → zoom_out), showcase (hook_buildup → breathe), và tôn trọng chọn tay.
     expect(resolveVideoZoom(hookScene, 0, 'looks')).toBe('hook_buildup');
@@ -192,10 +219,11 @@ describe('dựng video', () => {
     expect(resolveVideoZoom(look1, 1, 'vlog')).toBe('none');
     expect(videoZoomFilter('none', 60)).toBeNull();
     expect(videoZoomFilter('hook_buildup', 60)).toContain('perspective=');
-    // Thời lượng chuyển cảnh mượt: showcase cảnh 2→3 (cùng 1 set đồ) dùng 0,24s, hook→cảnh 2 dùng 0,10s, looks dùng 0,12s.
-    expect(transitionSec(hookScene, look1, 'showcase')).toBe(0.1);
-    expect(transitionSec(look1, look2, 'showcase')).toBe(0.24);
-    expect(transitionSec(look1, look2, 'looks')).toBe(0.12);
+    // Mọi cú đổi đồ (hook → cảnh 2, hoặc look → look của looks) dùng Hard Cut 0s sắc lẹm; riêng showcase cảnh 2→3 (cùng 1 set đồ) dùng 0,18s Cross-Zoom.
+    expect(transitionSec(hookScene, look1, 'showcase')).toBe(0);
+    expect(transitionSec(look1, look2, 'showcase')).toBe(0.18);
+    expect(transitionSec(hookScene, look1, 'looks')).toBe(0);
+    expect(transitionSec(look1, look2, 'looks')).toBe(0);
     expect(transitionSec(look1, look2, 'vlog')).toBe(0);
 
     // Dựng thực tế bằng FFmpeg cho cả looks (Cross-Zoom + xfade) và showcase (3 cảnh + nhạc + xfade mượt cảnh 2→3).
@@ -204,7 +232,17 @@ describe('dựng video', () => {
     const pLooks = await probe(outLooks);
     const vLooks = pLooks.streams.find((s) => s.codec_type === 'video')!;
     expect([vLooks.codec_name, vLooks.width, vLooks.height, vLooks.r_frame_rate]).toEqual(['h264', 1080, 1920, '30/1']);
+    expect([vLooks.color_space, vLooks.color_transfer, vLooks.color_primaries, vLooks.color_range]).toEqual(['bt709', 'bt709', 'bt709', 'tv']);
     expect(Number(pLooks.format.duration)).toBeCloseTo(4.0, 1);
+
+    // Kiểm tra khoảng cách keyframe (GOP ≤ 60 frame = 2s chuẩn TikTok/Reels).
+    const framesRaw = JSON.parse(await run(FFPROBE, [
+      '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'frame=pict_type', '-print_format', 'json', outLooks,
+    ])) as { frames: { pict_type: string }[] };
+    const iIdx = framesRaw.frames.flatMap((fr, idx) => (fr.pict_type === 'I' ? [idx] : []));
+    expect(iIdx[0]).toBe(0);
+    for (let k = 1; k < iIdx.length; k++) expect(iIdx[k] - iIdx[k - 1]).toBeLessThanOrEqual(60);
+    expect(framesRaw.frames.length - iIdx.at(-1)!).toBeLessThanOrEqual(60);
 
     const outShowcase = f('out-showcase-zoom.mp4');
     await renderTimeline(

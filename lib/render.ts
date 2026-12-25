@@ -10,6 +10,37 @@ import { canRenderColorTextPng, hasEmojiOrIcon, renderTextPngs } from './text-pn
 const W = 1080, H = 1920;
 const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
 const FONT_NAME = 'Be Vietnam Pro';
+const BT709_FLAGS = ['-colorspace', 'bt709', '-color_trc', 'bt709', '-color_primaries', 'bt709', '-color_range', 'tv'] as const;
+
+/**
+ * Ba mức mã hóa H.264 tối ưu cho TikTok / Facebook Reels / Shorts:
+ * - lossless: tệp cảnh tạm trước bước xfade (0 hao hụt, nhanh gấp ~3 lần, xóa ngay sau khi nối).
+ * - master: video nền sạch (chưa in chữ) khi cần mở lại màn Edit để chỉnh chữ mà không bị suy giảm chất lượng.
+ * - delivery: bản xuất cuối đăng nền tảng — chuẩn màu BT.709, keyframe mỗi 2s (-g 60), giới hạn đỉnh 10 Mbps (VBV),
+ *   deblock -1,-1 giữ sắc nét vải vóc/tóc/chữ khi server TikTok & Reels nén lại.
+ */
+const LOSSLESS_TEMP_VIDEO_FLAGS = [
+  '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '0',
+  '-pix_fmt', 'yuv420p', ...BT709_FLAGS,
+] as const;
+
+const MASTER_VIDEO_FLAGS = [
+  '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '4.1', '-preset', 'medium',
+  '-crf', '12', '-g', '60', '-keyint_min', '30',
+  '-pix_fmt', 'yuv420p', ...BT709_FLAGS,
+] as const;
+
+export const DELIVERY_VIDEO_FLAGS = [
+  '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '4.1', '-preset', 'medium',
+  '-crf', '15', '-maxrate', '10M', '-bufsize', '15M',
+  '-g', '60', '-keyint_min', '30',
+  '-x264-params', 'aq-mode=2:aq-strength=0.9:deblock=-1,-1',
+  '-pix_fmt', 'yuv420p', ...BT709_FLAGS,
+] as const;
+
+export type EncodeMode = 'lossless' | 'master' | 'delivery';
+const videoFlagsFor = (mode: EncodeMode) =>
+  mode === 'lossless' ? LOSSLESS_TEMP_VIDEO_FLAGS : mode === 'master' ? MASTER_VIDEO_FLAGS : DELIVERY_VIDEO_FLAGS;
 
 /** `#RRGGBB` → `&HBBGGRR&` dùng cho thẻ `\\c` trong ASS. */
 function hexToAssInline(hex: string) {
@@ -131,25 +162,27 @@ export async function burnTextOnVideo(baseMp4: string, clips: TextClip[], outMp4
       if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
       args = [
         '-i', baseMp4,
-        '-vf', `ass=timeline.ass:fontsdir=${fonts},format=yuv420p`,
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
+        '-vf', `scale=out_color_matrix=bt709:out_range=tv,ass=timeline.ass:fontsdir=${fonts},format=yuv420p`,
+        ...DELIVERY_VIDEO_FLAGS,
         '-c:a', 'copy', '-movflags', '+faststart', outMp4,
       ];
     } else {
       const pngPaths = await renderTextPngs(pngClips, FONTS_DIR, jobDir, { width: W, height: H });
       const inputs = ['-i', baseMp4, ...pngPaths.flatMap((p) => ['-i', p])];
-      const steps: string[] = [];
-      let cur = '0:v';
+      const steps: string[] = ['[0:v]scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[vbase]'];
+      let cur = 'vbase';
       if (assClips.length > 0) {
         writeFileSync(path.join(jobDir, 'timeline.ass'), buildTimelineAss(assClips));
         const fonts = path.relative(jobDir, FONTS_DIR).split(path.sep).join('/');
         if (!/^[\w./-]+$/.test(fonts)) throw new Error(`Đường dẫn font không dùng được trong FFmpeg: ${fonts}`);
-        steps.push(`[0:v]ass=timeline.ass:fontsdir=${fonts}[vass]`);
+        steps.push(`[${cur}]ass=timeline.ass:fontsdir=${fonts}[vass]`);
         cur = 'vass';
       }
       pngClips.forEach((c, i) => {
+        const pngLabel = `vp${i}`;
         const next = `vo${i}`;
-        steps.push(`[${cur}][${i + 1}:v]overlay=0:0:eof_action=repeat:enable='gte(n,${c.startFrame})*lt(n,${c.endFrame})'[${next}]`);
+        steps.push(`[${i + 1}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[${pngLabel}]`);
+        steps.push(`[${cur}][${pngLabel}]overlay=0:0:eof_action=repeat:enable='gte(n,${c.startFrame})*lt(n,${c.endFrame})'[${next}]`);
         cur = next;
       });
       steps.push(`[${cur}]format=yuv420p[vout]`);
@@ -157,7 +190,7 @@ export async function burnTextOnVideo(baseMp4: string, clips: TextClip[], outMp4
         ...inputs,
         '-filter_complex', steps.join(';'),
         '-map', '[vout]', '-map', '0:a?',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '16',
+        ...DELIVERY_VIDEO_FLAGS,
         '-c:a', 'copy', '-movflags', '+faststart', outMp4,
       ];
     }
@@ -172,6 +205,21 @@ export async function burnTextOnVideo(baseMp4: string, clips: TextClip[], outMp4
     throw e;
   } finally {
     rmSync(jobDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Khử nhiễu nhẹ rồi làm nét (chỉ kênh sáng, không viền màu) trên video chưa in chữ, để chữ không bị viền quầng.
+ * Mức này đã so trên clip Flow thật: mạnh hơn thì mảng tường phẳng lộ vân lưới.
+ */
+export async function enhanceVideo(src: string, out: string, hooks: Pick<Hooks, 'onSpawn' | 'master'> = {}) {
+  try {
+    await ffmpeg(['-i', src, '-map', '0:v:0', '-map', '0:a?',
+      '-vf', 'hqdn3d=1.5:1.5:4:4,cas=0.6:planes=1,unsharp=5:5:0.4:5:5:0,format=yuv420p',
+      ...videoFlagsFor(hooks.master ? 'master' : 'delivery'), '-c:a', 'copy', '-movflags', '+faststart', out], { onSpawn: hooks.onSpawn });
+  } catch (e) {
+    rmSync(out, { force: true });
+    throw e;
   }
 }
 
@@ -228,18 +276,18 @@ export function resolveVideoZoom(scene: Scene, index: number, style?: Style): Re
 
 /**
  * Thời lượng chuyển cảnh mượt (giây) giữa cảnh `prev` và `next` cho kiểu đổi đồ/showcase:
- * - Hook → Look/Set (đổi đồ theo drop): 0,10s (3 frame) để giữ lực "bùng nổ" mà không bị khựng nền.
- * - Cảnh 2 → Cảnh 3 của showcase (cùng 1 bộ đồ, đổi tư thế): 0,24s (7 frame) kết hợp Cross-Zoom cho cực mượt, hết cảm giác jump-cut.
- * - Look → Look của looks: 0,12s (4 frame) nhịp nhanh mượt theo beat.
+ * - Mọi cú biến hình đổi đồ (`Hook → Look/Set`, `Look → Look` của `looks`): Hard Cut `0s` sắc lẹm đúng phách nhạc
+ *   (kết hợp nhịp đập zoom đầu cảnh `punch`), triệt tiêu hiện tượng bóng ma 2 bộ quần áo mờ chồng lên nhau.
+ * - Cảnh 2 → Cảnh 3 của `showcase` (cùng 1 set đồ, chuyển góc dáng): `0,18s` Cross-Zoom mượt để giấu vết cắt tư thế.
  */
 export function transitionSec(prev: Scene, next: Scene, style?: Style): number {
   if (!style || !isFixedTiming(style)) return 0;
-  let ideal = 0.12;
-  if (prev.purpose === 'hook') ideal = 0.1;
-  else if (style === 'showcase' && prev.purpose === 'content' && next.purpose === 'content') ideal = 0.24;
-  else if (next.purpose === 'product') ideal = 0.16;
-  const maxSafe = Math.min(prev.durationFrames, next.durationFrames) / FPS * 0.25;
-  return Math.round(Math.min(ideal, maxSafe) * 1000) / 1000;
+  if (prev.purpose === 'hook' || style === 'looks') return 0;
+  if (style === 'showcase' && prev.purpose === 'content' && next.purpose === 'content') {
+    const maxSafe = Math.min(prev.durationFrames, next.durationFrames) / FPS * 0.25;
+    return Math.round(Math.min(0.18, maxSafe) * 1000) / 1000;
+  }
+  return 0;
 }
 
 /**
@@ -294,24 +342,24 @@ export function videoZoomFilter(
 }
 
 /**
- * Clip tạo bằng Frames to Video từ ảnh tĩnh thường có ~0,3–0,4s đầu nhân vật khởi động từ tư thế tĩnh.
- * Với kiểu đổi đồ/showcase, khi clip nguồn dài dư so với thời lượng cảnh, tự cắt bỏ phần khởi động ngắn này
- * để vết cắt vào thẳng nhịp micro-choreography mượt mà mà không làm mất cử chỉ/biểu cảm chính.
+ * Clip tạo bằng Frames to Video từ ảnh tĩnh luôn có ~0,6–0,8s đầu nhân vật hơi khựng để lấy đà chuyển động (warm-up lag).
+ * Với kiểu đổi đồ/showcase và mọi cảnh có prompt video (clip Flow), khi clip dài dư so với cảnh, tự cắt bỏ tối đa 0,5–0,80s đầu
+ * để khung hình 0 của mỗi cảnh vào thẳng giữa đà chuyển động vật lý tự nhiên nhất.
  */
 export function midGrooveSkipSec(scene: Scene, clipSec: number, fixed: boolean, extraSec = 0): number {
-  if (!fixed) return 0;
+  if (!fixed && !scene.videoPrompt.trim()) return 0;
   const sec = scene.durationFrames / FPS + extraSec;
   if (!(clipSec > sec + 0.05)) return 0;
-  const ideal = scene.purpose === 'content' ? 0.4 : scene.purpose === 'hook' ? 0.3 : 0.25;
+  const ideal = scene.purpose === 'hook' ? 0.8 : scene.purpose === 'content' ? 0.75 : 0.5;
   return Math.round(Math.min(ideal, clipSec - sec - 0.02) * 1000) / 1000;
 }
 
-/** Đưa nguồn về khung w×h: lấp đầy (cắt mép) hoặc giữ trọn trên nền mờ của chính nó. */
+/** Đưa nguồn về khung w×h chuẩn màu BT.709: lấp đầy (cắt mép) hoặc giữ trọn trên nền mờ của chính nó. */
 function fit(mode: Fit, w: number, h: number) {
-  const cover = `scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos,crop=${w}:${h}`;
+  const cover = `scale=${w}:${h}:force_original_aspect_ratio=increase:flags=lanczos:out_color_matrix=bt709:out_range=tv,crop=${w}:${h}`;
   return mode === 'cover' ? cover
     : `split[bg0][fg0];[bg0]${cover},boxblur=40:2,eq=brightness=-0.08[bg];` +
-      `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
+      `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix=bt709:out_range=tv[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
 }
 
 /** Lệnh FFmpeg dựng một cảnh thành clip H.264 1080×1920 không tiếng (chưa in chữ để chỉnh chữ hậu kỳ ở màn Edit). */
@@ -319,7 +367,10 @@ export function sceneArgs(
   scene: Scene,
   a: { kind: string; file: string },
   i: number,
-  opts: { skipSec?: number; punch?: boolean; videoZoom?: ResolvedVideoZoom; extraFrames?: number; tailZoom?: boolean; entryFrames?: number; tailFrames?: number } = {},
+  opts: {
+    skipSec?: number; punch?: boolean; videoZoom?: ResolvedVideoZoom; extraFrames?: number;
+    tailZoom?: boolean; entryFrames?: number; tailFrames?: number; encodeMode?: EncodeMode;
+  } = {},
 ) {
   const frames = scene.durationFrames + (opts.extraFrames ?? 0), sec = frames / FPS;
   const skip = opts.skipSec ?? 0;
@@ -337,23 +388,24 @@ export function sceneArgs(
       entryFrames: opts.entryFrames,
       tailFrames: opts.tailFrames,
     });
-    if (zoomExpr) chain.push(zoomExpr);
+    // Bù lại đúng phần mềm nhẹ do phép nội suy cubic của perspective (chỉ kênh sáng luma, không tạo viền màu).
+    if (zoomExpr) chain.push(zoomExpr, 'unsharp=3:3:0.35:3:3:0.0');
   } else {
     input = ['-framerate', String(FPS), '-i', a.file];
     // Phóng ảnh về 1350×2400 một lần, lặp khung hình, rồi mới chuyển động: nhanh hơn xử lý ảnh gốc ở mọi frame.
     chain.push(fit(scene.fit, 1350, 2400), `loop=loop=${frames - 1}:size=1`, `setpts=N/(${FPS}*TB)`);
     if (scene.motion !== 'none') chain.push(perspective(scene.motion, frames));
-    chain.push(`scale=${W}:${H}:flags=lanczos`);
+    chain.push(`scale=${W}:${H}:flags=lanczos:out_color_matrix=bt709:out_range=tv`);
   }
   // Không mờ dần từ/về màn đen: khung hình đầu phải có hình ngay, và video tự lặp lại không bị khựng.
   chain.push('format=yuv420p');
   return [...input, '-filter_complex', `[0:v]${chain.join(',')}[v]`, '-map', '[v]', '-frames:v', String(frames),
-    '-r', String(FPS), '-an', '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', `s${i}.mp4`];
+    '-r', String(FPS), '-an', ...videoFlagsFor(opts.encodeMode ?? 'delivery'), `s${i}.mp4`];
 }
 
 export type RenderFile = { kind: string; file: string; durationMs?: number | null };
 export type RenderInput = { draft: Pick<Draft, 'scenes' | 'music'> & { style?: Style }; files: Map<string, RenderFile> };
-type Hooks = { onProgress?: (pct: number) => void; onSpawn?: (p: ChildProcess) => void };
+type Hooks = { onProgress?: (pct: number) => void; onSpawn?: (p: ChildProcess) => void; master?: boolean };
 
 /** Dựng cả video vào `out`. Dọn `jobDir` khi xong. Ném lỗi nếu đầu ra không đạt kiểm tra ffprobe. */
 export async function renderTimeline({ draft, files }: RenderInput, out: string, jobDir: string, hooks: Hooks = {}) {
@@ -363,18 +415,21 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
   mkdirSync(jobDir, { recursive: true });
   mkdirSync(path.dirname(out), { recursive: true });
   const opts = { cwd: jobDir, onSpawn: hooks.onSpawn };
+  const finalMode: EncodeMode = hooks.master ? 'master' : 'delivery';
   try {
     // Tính độ dài chuyển cảnh xfade giữa các cảnh kề nhau (đồng bộ frame để tổng thời lượng không bị lệch 1 frame nào).
     const transitions = scenes.slice(0, -1).map((s, i) => transitionSec(s, scenes[i + 1], draft.style));
     const hasTransitions = transitions.some((t) => t > 0);
     const transFrames = transitions.map((t) => Math.round(t * FPS));
+    // Khi có xfade, clip s{i}.mp4 chỉ là tệp tạm bị xóa ngay → xuất lossless (0 suy hao, rất nhanh).
+    const sceneMode: EncodeMode = hasTransitions ? 'lossless' : finalMode;
 
     for (const [i, s] of scenes.entries()) {
       const f = files.get(s.assetId!)!;
       const extraFrames = transFrames[i] ?? 0;
       const prevTransFrames = i > 0 ? (transFrames[i - 1] ?? 0) : 0;
       let skipSec = 0;
-      if (fixed && f.kind === 'video') {
+      if (f.kind === 'video') {
         const clipSec = f.durationMs != null ? f.durationMs / 1000 : Number((await probe(f.file)).format.duration) || 0;
         skipSec = midGrooveSkipSec(s, clipSec, fixed, extraFrames / FPS);
       }
@@ -389,6 +444,7 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
         tailZoom,
         entryFrames: Math.max(7, prevTransFrames + 4),
         tailFrames: Math.max(8, extraFrames + 5),
+        encodeMode: sceneMode,
       }), opts);
       hooks.onProgress?.(Math.round(((i + 1) / (scenes.length + 1)) * 100));
     }
@@ -421,12 +477,12 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
         if (transFrames[i] > 0) {
           steps.push(`[${cur}][vs${i + 1}]xfade=transition=fade:duration=${td}:offset=${off}[${next}]`);
         } else {
-          steps.push(`[${cur}][vs${i + 1}]concat=n=2:v=1:a=0[${next}]`);
+          steps.push(`[${cur}][vs${i + 1}]concat=n=2:v=1:a=0,fps=30,settb=1/30000[${next}]`);
         }
         cur = next;
       }
       steps.push(`[${cur}]format=yuv420p[vout]`);
-      const videoOutArgs = ['-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-r', String(FPS)];
+      const videoOutArgs = [...videoFlagsFor(finalMode), '-r', String(FPS)];
       if (!music) {
         await ffmpeg([...inputs, '-filter_complex', steps.join(';'), '-map', '[vout]', '-an', ...videoOutArgs, '-t', String(sec), ...tail], opts);
       } else {
@@ -500,14 +556,20 @@ async function runRender(id: string) {
   const rel = `renders/${r.video_id}/${id}.mp4`;
   try {
     const draft = DraftSchema.parse(JSON.parse(r.timeline));
-    const res = resolveFiles(draft, getVideo(r.video_id)!.project_id);
-    if ('error' in res) throw new UserError(res.error);
-    await renderTimeline({ draft, files: res.files }, path.join(DATA_DIR, rel), path.join(DATA_DIR, 'tmp', id), {
+    const activeClips = draft.textClips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
+    const hooks: Hooks = {
       onProgress: (progress) => updateRender(id, { progress }),
       onSpawn: (child) => (job.child = child),
-    });
+      master: activeClips.length > 0,
+    };
+    if (r.enhanced_from) {
+      await enhanceVideo(path.join(DATA_DIR, `renders/${r.video_id}/${r.enhanced_from}.mp4`), path.join(DATA_DIR, rel), hooks);
+    } else {
+      const res = resolveFiles(draft, getVideo(r.video_id)!.project_id);
+      if ('error' in res) throw new UserError(res.error);
+      await renderTimeline({ draft, files: res.files }, path.join(DATA_DIR, rel), path.join(DATA_DIR, 'tmp', id), hooks);
+    }
     let finalRel = rel;
-    const activeClips = draft.textClips.filter((c) => c.text.trim().length > 0 && c.endFrame > c.startFrame);
     if (activeClips.length > 0) {
       const editedName = `${id}-edit-${Date.now()}.mp4`;
       finalRel = `renders/${r.video_id}/${editedName}`;

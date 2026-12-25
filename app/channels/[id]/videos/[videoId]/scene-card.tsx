@@ -18,14 +18,14 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { Asset } from '@/lib/db';
 import { FIT_LABELS, FITS, FPS, isFixedTiming, MOTION_LABELS, MOTIONS, PURPOSE_LABELS, type RefOutfitMode, type Scene, type Style, VIDEO_ZOOM_LABELS, VIDEO_ZOOMS, type VideoZoom } from '@/lib/draft';
 import type { OutfitImageItem } from '@/lib/outfit-query';
-import { buildHookVideoPrompt, detectHookMotion, flowSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, HOOK_MOTION_PRESETS, type HookMotionId, outfitSearchUrls } from '@/lib/script';
+import { buildDescribeOutfitPrompt, buildHookVideoPrompt, detectHookMotion, flowSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, HOOK_MOTION_PRESETS, type HookMotionId, outfitSearchUrls, parseRestyle } from '@/lib/script';
 import { cn } from '@/lib/utils';
 import type { Char, Prod } from './editor';
 import { OutfitPickerDialog } from './outfit-picker';
 
-export function SceneCard({ index, scene, asset, assets, projectId, character, products, style, setting, topic = '', hookOptions = [], busy, searchConnected = false, recentOutfits = [], usedRefByScene = {}, onRestyle, onUploadRefOutfit, onDescribeOutfit, onPickRemoteOutfit, onPickLocalOutfit, onChange, onRemove, onFiles }: {
+export function SceneCard({ index, scene, asset, assets, projectId, character, products, style, setting, outdoor, topic = '', hookOptions = [], busy, searchConnected = false, recentOutfits = [], usedRefByScene = {}, onRestyle, onUploadRefOutfit, onDescribeOutfit, onPickRemoteOutfit, onPickLocalOutfit, onChange, onRemove, onFiles }: {
   index: number; scene: Scene; asset?: Asset; assets: Record<string, Asset>; projectId: string;
-  character?: Char; products: Prod[]; style: Style; setting: string; topic?: string; hookOptions?: string[]; busy: boolean;
+  character?: Char; products: Prod[]; style: Style; setting: string; outdoor: boolean; topic?: string; hookOptions?: string[]; busy: boolean;
   searchConnected?: boolean;
   recentOutfits?: Asset[];
   usedRefByScene?: Record<string, number>;
@@ -86,6 +86,18 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
     }
   }
 
+  /** Dán câu trả lời của Gemini/ChatGPT khi không dùng key trong app: cập nhật giống nút "AI đọc ảnh viết chữ". */
+  function applyDescribed(answer: string) {
+    const parsed = parseRestyle(answer);
+    if ('error' in parsed) return void toast.error(parsed.error);
+    const r = parsed.result;
+    onChange({
+      text: r.onScreenText || scene.text, tag: r.tag ?? scene.tag, stylingNote: r.stylingNote, stylingSummary: r.stylingSummary,
+      palette: r.palette ?? [], ...(r.videoPrompt && { videoPrompt: r.videoPrompt }),
+    });
+    toast.success(`Đã cập nhật chữ và prompt Cảnh ${index + 1} theo ảnh mẫu.`);
+  }
+
   const clip = asset?.kind === 'video';
   const sec = scene.durationFrames / FPS;
   const setSec = (v: number) => onChange({ durationFrames: Math.round(Math.min(60, Math.max(0.5, v)) * FPS) });
@@ -107,6 +119,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
   const baseAsset = scene.purpose === 'hook' ? (homeAsset ?? masterAsset) : masterAsset;
   const useTransfer = isContentLook && !!refOutfitAsset;
   const refMode: RefOutfitMode = scene.refOutfitMode ?? 'shop';
+  const describeMode: RefOutfitMode = productRefs.length > 0 ? refMode : 'shop'; // chưa có ảnh sản phẩm thì chỉ đọc ảnh mẫu, giống API
   const searchLinks = outfitSearchUrls(primaryProduct?.name || topic);
 
   return (
@@ -322,7 +335,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
               <div className="space-y-4 px-3 pb-3">
                 {isPureHomeHook && (
                   <div className="space-y-1.5 rounded-md border bg-background/70 p-2.5">
-                    <p className="text-xs font-medium">1. Ảnh khung đầu (Start Frame) — dùng lại ảnh ở nhà, không cần ghép đồ</p>
+                    <p className="text-xs font-medium">1. Ảnh khung đầu (Start Frame) — dùng lại Ảnh ở nhà Model Off-Duty (croptop + quần short ôm khoe dáng)</p>
                     {homeAsset ? (
                       <div className="flex items-center gap-2.5">
                         <ThumbDownload asset={homeAsset} />
@@ -330,7 +343,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                       </div>
                     ) : (
                       <p className="text-xs text-muted-foreground">
-                        Chưa lưu ảnh ở nhà dùng lại. Vào mục{' '}
+                        Chưa lưu Ảnh ở nhà Model Off-Duty. Vào mục{' '}
                         <Link href={`/channels/${projectId}/characters`} className="font-medium text-primary underline">Nhân vật</Link>{' '}
                         để tạo một lần và tái sử dụng cho mọi video.
                       </p>
@@ -343,19 +356,19 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-medium">
                         {scene.purpose === 'hook'
-                          ? '1. Ghép sản phẩm mặc sẵn vào Ảnh ở nhà (giữ kính cận, lô tóc, dép lê)'
+                          ? '1. Ghép món chính theo kiểu Model Off-Duty (ghép quần short ôm khoe chân / áo hai dây croptop, tóc kẹp lơi)'
                           : useTransfer
-                          ? `1. Chép nguyên outfit từ ảnh mẫu sang Mia (${refMode === 'shop' ? '2 ảnh' : '3 ảnh'})`
-                          : '1. Tạo ảnh khung đầu (thả ảnh mẫu Shop/Pinterest hoặc ghép bằng chữ)'}
+                          ? `1. Chép nguyên outfit từ ảnh mẫu sang nhân vật (${refMode === 'shop' ? '2 ảnh' : '3 ảnh'})`
+                          : '1. Tạo ảnh khung đầu cho bản phối (thả ảnh mẫu Shop/Pinterest hoặc ghép bằng chữ)'}
                       </p>
                       {useTransfer ? (
                         <Button size="sm" variant="default" className="h-7 px-2.5 text-xs"
-                          onClick={() => copy(fullOutfitTransferPrompt(refMode, primaryProduct, { setting }), `prompt chép outfit (${refMode === 'shop' ? '2 ảnh' : '3 ảnh'})`)}>
+                          onClick={() => copy(fullOutfitTransferPrompt(refMode, primaryProduct, { outdoorSetting: outdoor ? setting : '' }), `prompt chép outfit (${refMode === 'shop' ? '2 ảnh' : '3 ảnh'})`)}>
                           <Copy className="size-3.5" /> Copy prompt chép outfit ({refMode === 'shop' ? '2 ảnh' : '3 ảnh'})
                         </Button>
                       ) : primaryProduct ? (
                         <Button size="sm" variant="secondary" className="h-7 px-2.5 text-xs"
-                          onClick={() => copy(fullTryOnPrompt(primaryProduct, scene.stylingNote.trim() || scene.stylingSummary.trim(), { setting, atHome: scene.purpose === 'hook' }), 'prompt ghép đồ')}>
+                          onClick={() => copy(fullTryOnPrompt(primaryProduct, scene.stylingNote.trim() || scene.stylingSummary.trim(), { outdoorSetting: outdoor ? setting : '', atHome: scene.purpose === 'hook' }), 'prompt ghép đồ')}>
                           <Copy className="size-3.5" /> Copy prompt ghép đồ
                         </Button>
                       ) : null}
@@ -382,12 +395,25 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                             {refBusy ? <><Loader2 className="size-3 animate-spin" /> Đang đọc ảnh…</> : <><Sparkles className="size-3" /> AI đọc ảnh viết chữ</>}
                           </Button>
                         )}
+                        <div className="flex w-full flex-wrap items-center gap-1.5">
+                          <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-[11px]"
+                            onClick={() => copy(buildDescribeOutfitPrompt({ topic, mode: describeMode, setting, product: primaryProduct }), 'lệnh đọc ảnh mẫu')}>
+                            <Copy className="size-3" /> Copy lệnh đọc ảnh
+                          </Button>
+                          <Input value="" onChange={() => {}} className="h-7 min-w-40 flex-1 bg-background text-[11px]"
+                            aria-label={`Dán kết quả đọc ảnh mẫu cảnh ${index + 1}`}
+                            placeholder="Dán câu trả lời của Gemini/ChatGPT vào đây"
+                            onPaste={(e) => { e.preventDefault(); applyDescribed(e.clipboardData.getData('text')); }} />
+                          <p className="w-full text-muted-foreground">
+                            Không dùng key trong app: dán lệnh vào Gemini/ChatGPT kèm {describeMode === 'inspo' ? 'ảnh sản phẩm trước, ảnh mẫu sau' : 'ảnh mẫu'}, rồi dán câu trả lời vào ô trên.
+                          </p>
+                        </div>
                       </div>
                     )}
 
                     <div className="flex flex-wrap items-start gap-3">
                       <div className="space-y-1">
-                        <p className="text-[11px] text-muted-foreground">Image 1 ({scene.purpose === 'hook' ? 'Ảnh ở nhà' : 'Ảnh master'})</p>
+                        <p className="text-[11px] text-muted-foreground">Image 1 ({scene.purpose === 'hook' ? 'Ảnh Base mở đầu' : 'Ảnh Master'})</p>
                         {baseAsset ? (
                           <ThumbDownload asset={baseAsset} />
                         ) : (
@@ -536,7 +562,7 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                   const activePreset = visiblePresets.find((p) => p.id === activeHook);
                   return (
                     <div className="space-y-1.5 rounded-md border bg-background/70 p-2.5">
-                      <p className="text-xs font-medium">Kiểu diễn mở đầu toàn thân (khóa mặt nhìn thẳng camera)</p>
+                      <p className="text-xs font-medium">Chuyển động mở đầu phong cách Stylist (1 hành động vật lý mượt)</p>
                       <div className="flex flex-wrap gap-1.5">
                         {visiblePresets.map((p) => {
                           const active = activeHook === p.id;
@@ -554,12 +580,9 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                                       seconds: sec,
                                     });
                                     onChange({ videoPrompt: prompt, hookMotion: p.id });
-                                    toast.success(`Đã đổi cảnh mở đầu sang kiểu "${p.label}".`);
+                                    toast.success(`Đã đổi chuyển động mở đầu sang "${p.label}".`);
                                   }}>
-                                  {p.label}{' '}
-                                  <span className={cn('text-[10px]', active ? 'text-primary-foreground/80' : 'text-muted-foreground')}>
-                                    ({p.source})
-                                  </span>
+                                  {p.label}
                                 </Button>
                               </TooltipTrigger>
                               <TooltipContent>{p.hint}</TooltipContent>
@@ -577,15 +600,15 @@ export function SceneCard({ index, scene, asset, assets, projectId, character, p
                 })()}
 
                 <PromptBlock label={`${fixed || refs.length ? 2 : 1}. Prompt video${fixed ? ' (chế độ Frames to Video)' : ''}`} note={[
-                  !asset && (fixed && sec < flowSeconds(sec)
-                    ? `Trong Flow chọn clip ${flowSeconds(sec)} giây — app tự lấy đoạn mượt (${seconds(scene.durationFrames)}) khớp đúng pha chốt chuyển cảnh.`
+                  !asset && (sec < flowSeconds(sec)
+                    ? `Trong Flow chọn clip ${flowSeconds(sec)} giây — app tự cắt bỏ 0,5–0,8s khởi động đơ ở đầu và lấy đoạn chuyển động mượt (${seconds(scene.durationFrames)}).`
                     : `Trong Flow chọn độ dài clip ${flowSeconds(sec)} giây (cảnh này cần ${seconds(scene.durationFrames)}).`),
-                  character?.inFlow && scene.purpose !== 'product' && `Chọn nhân vật ${character.name} đã cài trong Flow (kèm Start Frame để khóa chặt khuôn mặt khi quay toàn thân).`,
-                  'Khi copy, app tự thêm khóa góc máy toàn thân, khóa hướng mặt, tỉ lệ 9:16' + (!isPureHomeHook && scene.showsProduct && products.length > 0 ? ' và giữ nguyên chi tiết sản phẩm.' : '.'),
+                  character?.inFlow && scene.purpose !== 'product' && `Chọn nhân vật ${character.name} đã cài trong Flow (kèm Start Frame để giữ chuẩn khuôn mặt).`,
+                  'Khi copy, app tự thêm khóa khung hình Sunlit Atelier, quán tính vật lý vải/tóc, tỉ lệ 9:16' + (!isPureHomeHook && scene.showsProduct && products.length > 0 ? ' và bảo toàn chi tiết sản phẩm.' : '.'),
                   'Tạo xong, tải clip về rồi thả vào ô bên trái.',
                 ].filter(Boolean).join(' ')}
                   value={scene.videoPrompt} onChange={(v) => onChange({ videoPrompt: v })}
-                  onCopy={() => copy(fullVideoPrompt(scene, character, products, style), 'prompt video')} />
+                  onCopy={() => copy(fullVideoPrompt(scene, character, products, style, setting), 'prompt video')} />
               </div>
             </details>
           )}

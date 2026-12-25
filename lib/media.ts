@@ -26,11 +26,24 @@ export function run(bin: string, args: string[], opts: { cwd?: string; onSpawn?:
 export const ffmpeg = (args: string[], opts?: Parameters<typeof run>[2]) =>
   run(FFMPEG, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args], opts);
 
-type Stream = { codec_type: string; codec_name: string; width?: number; height?: number; r_frame_rate?: string; disposition?: { attached_pic?: number } };
+type Stream = {
+  codec_type: string; codec_name: string; width?: number; height?: number; r_frame_rate?: string;
+  profile?: string; level?: number;
+  color_space?: string; color_transfer?: string; color_primaries?: string; color_range?: string;
+  disposition?: { attached_pic?: number };
+};
 export type Probe = { streams: Stream[]; format: { duration?: string; format_name: string } };
 export async function probe(file: string): Promise<Probe> {
   return JSON.parse(await run(FFPROBE, ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', file]));
 }
+
+/** Gắn chuẩn màu BT.709 đầy đủ (tránh thẻ màu lệch smpte170m/sRGB từ Google Flow làm TikTok/Reels nén lại nặng). */
+const BT709_FLAGS = [
+  '-colorspace', 'bt709',
+  '-color_trc', 'bt709',
+  '-color_primaries', 'bt709',
+  '-color_range', 'tv',
+] as const;
 
 const IMAGE_CODECS = ['mjpeg', 'png', 'webp'];
 const MAX_VIDEO_MS = 10 * 60 * 1000;
@@ -65,10 +78,12 @@ export async function importFile(dir: string, src: string, fileName: string): Pr
   try {
     if (kind === 'video') {
       media = path.join(path.dirname(src), 'normalized.mp4');
-      // Chuẩn hóa ngay lúc thêm: giữ độ nét gần như gốc (CRF 14) để không hao hụt chi tiết khi dựng và ghép chữ.
+      // Chuẩn hóa về master H.264 BT.709 (CRF 12, keyframe mỗi 1s) để tua/cắt mượt mà không hao hụt chi tiết khi dựng.
       await ffmpeg(['-i', src, '-map', '0:v:0', '-map', '0:a:0?',
-        '-vf', 'scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos,fps=30,format=yuv420p',
-        '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', media]);
+        '-vf', 'scale=1920:1920:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos:out_color_matrix=bt709:out_range=tv,fps=30,format=yuv420p',
+        '-c:v', 'libx264', '-profile:v', 'high', '-level:v', '4.1', '-preset', 'medium', '-crf', '12', '-g', '30',
+        '-pix_fmt', 'yuv420p', ...BT709_FLAGS,
+        '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', media]);
     }
     // FFmpeg tự xoay ảnh theo EXIF, nên kích thước ảnh nhỏ là kích thước đúng chiều.
     const at = kind === 'video' ? ['-ss', String(Math.min(1, duration / 2000))] : [];

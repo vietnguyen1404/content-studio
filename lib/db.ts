@@ -1,7 +1,7 @@
 import { mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { EMPTY_DRAFT } from './draft';
+import { DraftSchema, EMPTY_DRAFT } from './draft';
 
 export const DATA_DIR = path.join(process.cwd(), 'data');
 
@@ -54,6 +54,8 @@ const MIGRATIONS = [
      items TEXT NOT NULL,
      created_at TEXT NOT NULL
    );`,
+  // Lần xuất là bản làm nét của một lần xuất khác (id của lần đó).
+  `ALTER TABLE render ADD COLUMN enhanced_from TEXT;`,
 ];
 
 export type Project = { id: string; name: string; platforms: string; created_at: string };
@@ -74,7 +76,7 @@ export type Post = { id: string; project_id: string; topic: string; caption: str
 export type RenderStatus = 'queued' | 'processing' | 'done' | 'failed' | 'canceled';
 export type Render = {
   id: string; video_id: string; status: RenderStatus; progress: number; timeline: string;
-  output_path: string | null; error: string | null; created_at: string; finished_at: string | null;
+  output_path: string | null; error: string | null; created_at: string; finished_at: string | null; enhanced_from: string | null;
 };
 
 const SAMPLE = 'Mia Daily Style (kênh mẫu)';
@@ -180,16 +182,17 @@ export function insertAsset(a: Asset) {
 
 export const renders = (videoId: string) => all<Render>('SELECT * FROM render WHERE video_id = ? ORDER BY created_at DESC LIMIT 10', videoId);
 export const render = (id: string) => one<Render>('SELECT * FROM render WHERE id = ?', id);
-export function createRender(videoId: string, timeline: string) {
+export function createRender(videoId: string, timeline: string, enhancedFrom: string | null = null) {
   const id = crypto.randomUUID();
-  db().prepare(`INSERT INTO render (id, video_id, status, timeline, created_at) VALUES (?, ?, 'queued', ?, ?)`).run(id, videoId, timeline, now());
+  db().prepare(`INSERT INTO render (id, video_id, status, timeline, created_at, enhanced_from) VALUES (?, ?, 'queued', ?, ?, ?)`)
+    .run(id, videoId, timeline, now(), enhancedFrom);
   return id;
 }
-export function updateRender(id: string, f: Partial<Pick<Render, 'status' | 'progress' | 'output_path' | 'error'>>) {
+export function updateRender(id: string, f: Partial<Pick<Render, 'status' | 'progress' | 'output_path' | 'error' | 'timeline'>>) {
   const r = render(id)!;
   const done = f.status && !['queued', 'processing'].includes(f.status);
-  db().prepare('UPDATE render SET status = ?, progress = ?, output_path = ?, error = ?, finished_at = ? WHERE id = ?')
-    .run(f.status ?? r.status, f.progress ?? r.progress, f.output_path ?? r.output_path, f.error ?? r.error, done ? now() : r.finished_at, id);
+  db().prepare('UPDATE render SET status = ?, progress = ?, output_path = ?, error = ?, timeline = ?, finished_at = ? WHERE id = ?')
+    .run(f.status ?? r.status, f.progress ?? r.progress, f.output_path ?? r.output_path, f.error ?? r.error, f.timeline ?? r.timeline, done ? now() : r.finished_at, id);
 }
 
 // ---- Thư viện: nhân vật và sản phẩm. Ảnh tham chiếu là asset của kênh, lưu danh sách id dạng JSON. ----
@@ -290,6 +293,19 @@ export function setOutfitSearchCache(cacheKey: string, items: unknown[]) {
 }
 
 /** Danh sách assetId ảnh outfit mẫu đã từng dùng trong các video của kênh (mới nhất trước), để tái sử dụng không tốn lượt tìm. */
+/** Bản phối (tóm tắt + màu) của `limit` video gần nhất có kịch bản, trừ video đang viết: để AI không lặp màu và phụ kiện. */
+export function recentLooks(projectId: string, exceptVideoId: string, limit = 5): string[] {
+  const perVideo: string[][] = [];
+  for (const v of videos(projectId)) {
+    if (v.id === exceptVideoId) continue;
+    const { scenes } = DraftSchema.parse(JSON.parse(v.draft));
+    const looks = [...new Set(scenes.filter((s) => s.purpose === 'content' && s.stylingSummary).map((s) => [s.stylingSummary, s.palette.join(' ')].filter(Boolean).join(' — ')))];
+    if (looks.length) perVideo.push(looks);
+    if (perVideo.length === limit) break;
+  }
+  return perVideo.flat();
+}
+
 export function recentRefOutfitIds(projectId: string, limit = 24): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
