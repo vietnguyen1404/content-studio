@@ -15,6 +15,7 @@ const Body = z.object({
   brand: z.string().max(60),
   masterId: z.uuid().nullable(),
   homeId: z.uuid().nullable(),
+  danceMasterId: z.uuid().nullable(),
 }).partial();
 
 // Tự lưu từ trang Thư viện. Ảnh tham chiếu phải là ảnh của cùng kênh.
@@ -25,9 +26,9 @@ export async function PATCH(req: Request, ctx: RouteContext<'/api/library/[table
   if (!table.success || !body.success) return Response.json({ error: 'Dữ liệu không hợp lệ.' }, { status: 400 });
   const item = libItem<{ project_id: string }>(table.data, id);
   if (!item) return Response.json({ error: 'Không tìm thấy.' }, { status: 404 });
-  const { refIds, inFlow, masterId, homeId, ...rest } = body.data;
+  const { refIds, inFlow, masterId, homeId, danceMasterId, ...rest } = body.data;
   const bad = (r: string | null | undefined) => { if (!r) return false; const a = asset(r); return !a || a.project_id !== item.project_id || a.kind !== 'image'; };
-  if (refIds?.some(bad) || bad(masterId) || bad(homeId))
+  if (refIds?.some(bad) || bad(masterId) || bad(homeId) || bad(danceMasterId))
     return Response.json({ error: 'Ảnh tham chiếu không hợp lệ.' }, { status: 400 });
   updateLibItem(table.data, id, {
     ...rest,
@@ -35,6 +36,7 @@ export async function PATCH(req: Request, ctx: RouteContext<'/api/library/[table
     ...(inFlow !== undefined && { in_flow: inFlow ? '1' : '0' }),
     ...(masterId !== undefined && { master_id: masterId }),
     ...(homeId !== undefined && { home_id: homeId }),
+    ...(danceMasterId !== undefined && { dance_master_id: danceMasterId }),
   });
   return Response.json({ ok: true });
 }

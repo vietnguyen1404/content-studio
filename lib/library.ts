@@ -1,10 +1,11 @@
 // Đưa một tệp vào thư viện của kênh: ghi ra đĩa (giới hạn dung lượng), kiểm tra bằng ffprobe, lưu vào DB.
-import { createWriteStream, mkdirSync, rmSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { ReadableStream } from 'node:stream/web';
 import { type Asset, DATA_DIR, insertAsset, now } from './db';
+import type { InlineImage } from './gemini';
 import { importFile, UserError } from './media';
 
 /** `fileName` phải có phần mở rộng được hỗ trợ (kiểm bằng extError trước). Lỗi thì dọn sạch thư mục tạm. */
@@ -33,4 +34,19 @@ export async function addAsset(projectId: string, fileName: string, body: Readab
     rmSync(dir, { recursive: true, force: true });
     throw e;
   }
+}
+
+const IMAGE_MIME: Record<string, string> = { '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' };
+// Gemini nhận tối đa 20 MB mỗi lần gọi (tính cả base64); tối đa 4 ảnh × 3 MB vẫn lọt. Ảnh gốc nặng hơn thì gửi ảnh nhỏ.
+const MAX_INLINE_BYTES = 3 * 1024 ** 2;
+
+/** Đọc ảnh trong thư viện để gửi kèm cho Gemini. Trả về null nếu không phải ảnh hoặc tệp không còn. */
+export function inlineImage(a: Asset | undefined): InlineImage | null {
+  if (a?.kind !== 'image') return null;
+  for (const rel of [a.path, a.thumb_path]) {
+    const file = rel && path.join(DATA_DIR, rel);
+    const mimeType = file && IMAGE_MIME[path.extname(file).toLowerCase()];
+    if (mimeType && existsSync(file) && statSync(file).size <= MAX_INLINE_BYTES) return { mimeType, data: readFileSync(file).toString('base64') };
+  }
+  return null;
 }

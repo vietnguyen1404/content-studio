@@ -1,11 +1,12 @@
 // Dựng MP4 từ bản nháp. Cách làm chuyển động và chữ đã đo ở S0 (ADR-016).
 import type { ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DATA_DIR, type Asset, asset as getAsset, render as getRender, updateRender, video as getVideo } from './db';
 import { type Draft, DraftSchema, FPS, type Fit, highlightColorFor, isFixedTiming, type Motion, type Scene, type Style, type TextClip, type TextStyle, totalFrames, type VideoZoom } from './draft';
 import { ffmpeg, probe, UserError } from './media';
 import { canRenderColorTextPng, hasEmojiOrIcon, renderTextPngs } from './text-png';
+import { removeStar, STAR_ROI } from './watermark';
 
 const W = 1080, H = 1920;
 const FONTS_DIR = path.join(process.cwd(), 'assets', 'fonts');
@@ -275,18 +276,13 @@ export function resolveVideoZoom(scene: Scene, index: number, style?: Style): Re
 }
 
 /**
- * Thời lượng chuyển cảnh mượt (giây) giữa cảnh `prev` và `next` cho kiểu đổi đồ/showcase:
- * - Mọi cú biến hình đổi đồ (`Hook → Look/Set`, `Look → Look` của `looks`): Hard Cut `0s` sắc lẹm đúng phách nhạc
- *   (kết hợp nhịp đập zoom đầu cảnh `punch`), triệt tiêu hiện tượng bóng ma 2 bộ quần áo mờ chồng lên nhau.
- * - Cảnh 2 → Cảnh 3 của `showcase` (cùng 1 set đồ, chuyển góc dáng): `0,18s` Cross-Zoom mượt để giấu vết cắt tư thế.
+ * Thời lượng chuyển cảnh giữa các cảnh: luôn dùng Hard Cut `0s` sắc lẹm (kết hợp `punch` zoom đầu cảnh),
+ * triệt tiêu hoàn toàn lỗi bóng ma 2 khung hình mờ chồng lên nhau khi chuyển tư thế hay đổi đồ.
  */
-export function transitionSec(prev: Scene, next: Scene, style?: Style): number {
-  if (!style || !isFixedTiming(style)) return 0;
-  if (prev.purpose === 'hook' || style === 'looks') return 0;
-  if (style === 'showcase' && prev.purpose === 'content' && next.purpose === 'content') {
-    const maxSafe = Math.min(prev.durationFrames, next.durationFrames) / FPS * 0.25;
-    return Math.round(Math.min(0.18, maxSafe) * 1000) / 1000;
-  }
+export function transitionSec(_prev: Scene, _next: Scene, _style?: Style): number {
+  void _prev;
+  void _next;
+  void _style;
   return 0;
 }
 
@@ -317,25 +313,25 @@ export function videoZoomFilter(
   if (mode === 'hook_buildup') {
     const kickSpan = Math.min(10, Math.max(2, Math.floor(frames / 3)));
     const kickStart = Math.max(1, maxIdx - kickSpan);
-    // Phóng mượt 1.00x → 1.085x (cosine ease) rồi đẩy đà lên ~1.12x ở ~0,33s cuối khớp đúng đầu cảnh 2.
-    Z = `(1+0.085*(0.5-0.5*cos(PI*${P}))+0.035*gt(in,${kickStart})*pow((in-${kickStart})/${Math.max(1, maxIdx - kickStart)},2))`;
+    // Phóng mượt 1.00x → 1.095x (cosine ease) rồi nén đà lên ~1.135x ở ~0,33s cuối khớp đúng cú cắt sang cảnh 2.
+    Z = `(1+0.095*(0.5-0.5*cos(PI*${P}))+0.04*gt(in,${kickStart})*pow((in-${kickStart})/${Math.max(1, maxIdx - kickStart)},2))`;
   } else if (mode === 'zoom_in') {
     const tail = opts.tailZoom ? `+${tailTerm(0.055)}` : '';
-    Z = `(1+${withPunch ? `${punchTerm(0.11)}+` : ''}0.06*${P}${tail})`;
+    Z = `(1+${withPunch ? `${punchTerm(0.11)}+` : ''}0.105*${P}${tail})`;
   } else if (mode === 'zoom_out') {
     const tail = opts.tailZoom ? `+${tailTerm(0.11)}` : '';
-    Z = `(1+0.06*(1-${P})${withPunch ? `+${punchTerm(0.055)}` : ''}${tail})`;
+    Z = `(1+0.105*(1-${P})${withPunch ? `+${punchTerm(0.055)}` : ''}${tail})`;
   } else if (mode === 'breathe') {
-    // Phóng mượt 1.00x → 1.09x ở giữa cảnh rồi thu về 1.00x; nếu có cảnh tiếp theo, đẩy êm lên ~1.11x ở đuôi để nối Cross-Zoom.
+    // Phóng mượt 1.00x → 1.11x ở giữa cảnh rồi thu về 1.00x; nếu có cảnh tiếp theo, đẩy êm lên ~1.11x ở đuôi.
     const tail = opts.tailZoom ? `+${tailTerm(0.11)}` : '';
-    Z = `(1+${withPunch ? `${punchTerm(0.11)}+` : ''}0.09*(0.5-0.5*cos(2*PI*${P}))${tail})`;
+    Z = `(1+${withPunch ? `${punchTerm(0.11)}+` : ''}0.11*(0.5-0.5*cos(2*PI*${P}))${tail})`;
   } else {
     Z = `(1+${punchTerm(0.09)})`;
     enable = `:enable='lt(n\\,${punchFrames})'`;
   }
 
   const MX = `((1-1/${Z})*0.5)`;
-  const MY = `((1-1/${Z})*0.42)`;
+  const MY = `((1-1/${Z})*0.39)`;
   const x0 = `W*${MX}`, x1 = `W*(${MX}+1/${Z})`, y0 = `H*${MY}`, y1 = `H*(${MY}+1/${Z})`;
   return `perspective=x0='${x0}':y0='${y0}':x1='${x1}':y1='${y0}':x2='${x0}':y2='${y1}':x3='${x1}':y3='${y1}'` +
     `:sense=source:eval=frame:interpolation=cubic${enable}`;
@@ -362,6 +358,18 @@ function fit(mode: Fit, w: number, h: number) {
       `[fg0]scale=${w}:${h}:force_original_aspect_ratio=decrease:flags=lanczos:out_color_matrix=bt709:out_range=tv[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2`;
 }
 
+/** Tính sẵn ô hình đã gỡ ngôi sao Google Flow để đè lên clip lúc dựng cảnh (không nén thêm lần nào). Không có sao thì trả về undefined. */
+async function starPatch(file: string, i: number, opts: { cwd: string; onSpawn?: Hooks['onSpawn'] }): Promise<string | undefined> {
+  const v = (await probe(file)).streams.find((s) => s.codec_type === 'video');
+  if (v?.width !== STAR_ROI.width || v.height !== STAR_ROI.height) return undefined;
+  const name = `star${i}.yuv`, { x, y, size } = STAR_ROI;
+  await ffmpeg(['-i', file, '-map', '0:v:0', '-vf', `fps=${FPS},crop=${size}:${size}:${x}:${y}`, '-pix_fmt', 'yuv420p', '-f', 'rawvideo', name], opts);
+  const roi = readFileSync(path.join(opts.cwd, name));
+  if (!(await removeStar(roi))) return undefined;
+  writeFileSync(path.join(opts.cwd, name), roi);
+  return name;
+}
+
 /** Lệnh FFmpeg dựng một cảnh thành clip H.264 1080×1920 không tiếng (chưa in chữ để chỉnh chữ hậu kỳ ở màn Edit). */
 export function sceneArgs(
   scene: Scene,
@@ -369,7 +377,7 @@ export function sceneArgs(
   i: number,
   opts: {
     skipSec?: number; punch?: boolean; videoZoom?: ResolvedVideoZoom; extraFrames?: number;
-    tailZoom?: boolean; entryFrames?: number; tailFrames?: number; encodeMode?: EncodeMode;
+    tailZoom?: boolean; entryFrames?: number; tailFrames?: number; encodeMode?: EncodeMode; starPatch?: string;
   } = {},
 ) {
   const frames = scene.durationFrames + (opts.extraFrames ?? 0), sec = frames / FPS;
@@ -378,6 +386,11 @@ export function sceneArgs(
   let input: string[];
   if (a.kind === 'video') {
     input = ['-i', a.file];
+    if (opts.starPatch) {
+      const { x, y, size } = STAR_ROI;
+      input.push('-f', 'rawvideo', '-pixel_format', 'yuv420p', '-video_size', `${size}x${size}`, '-framerate', String(FPS), '-i', opts.starPatch);
+      chain.push(`fps=${FPS}[clip];[clip][1:v]overlay=${x}:${y}:format=yuv420`);
+    }
     if (skip > 0) chain.push(`trim=start=${skip}`, 'setpts=PTS-STARTPTS');
     // Clip ngắn hơn cảnh thì giữ khung hình cuối.
     chain.push(fit(scene.fit, W, H), 'fps=30', `tpad=stop_mode=clone:stop_duration=${sec}`);
@@ -417,11 +430,9 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
   const opts = { cwd: jobDir, onSpawn: hooks.onSpawn };
   const finalMode: EncodeMode = hooks.master ? 'master' : 'delivery';
   try {
-    // Tính độ dài chuyển cảnh xfade giữa các cảnh kề nhau (đồng bộ frame để tổng thời lượng không bị lệch 1 frame nào).
     const transitions = scenes.slice(0, -1).map((s, i) => transitionSec(s, scenes[i + 1], draft.style));
     const hasTransitions = transitions.some((t) => t > 0);
     const transFrames = transitions.map((t) => Math.round(t * FPS));
-    // Khi có xfade, clip s{i}.mp4 chỉ là tệp tạm bị xóa ngay → xuất lossless (0 suy hao, rất nhanh).
     const sceneMode: EncodeMode = hasTransitions ? 'lossless' : finalMode;
 
     for (const [i, s] of scenes.entries()) {
@@ -445,26 +456,31 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
         entryFrames: Math.max(7, prevTransFrames + 4),
         tailFrames: Math.max(8, extraFrames + 5),
         encodeMode: sceneMode,
+        starPatch: f.kind === 'video' ? await starPatch(f.file, i, opts) : undefined,
       }), opts);
       hooks.onProgress?.(Math.round(((i + 1) / (scenes.length + 1)) * 100));
     }
     const sec = totalFrames(scenes) / FPS;
     const tail = ['-movflags', '+faststart', out];
+    const musicFile = music ? files.get(music.assetId)?.file : undefined;
+    const hasAudio = !!(music && musicFile);
+    const musicFilter = (inputIdx: number) =>
+      `[${inputIdx}:a]aformat=sample_rates=48000:channel_layouts=stereo,atrim=0:${sec.toFixed(3)},asetpts=N/SR/TB,` +
+      `loudnorm=I=-16:TP=-1.5:LRA=11,volume=${music!.volume},afade=t=in:d=0.5,afade=t=out:st=${Math.max(0, sec - 1.5).toFixed(3)}:d=1.5[a]`;
 
     if (!hasTransitions) {
       writeFileSync(path.join(jobDir, 'list.txt'), scenes.map((_, i) => `file 's${i}.mp4'`).join('\n'));
       const concat = ['-f', 'concat', '-safe', '0', '-i', 'list.txt'];
-      if (!music) {
+      if (!hasAudio) {
         await ffmpeg([...concat, '-c', 'copy', ...tail], opts);
       } else {
-        // Nhạc ngắn hơn video thì lặp lại; chuẩn hóa độ lớn rồi mới chỉnh âm lượng theo ý người dùng.
-        const a = `[1:a]atrim=0:${sec},asetpts=N/SR/TB,loudnorm=I=-16:TP=-1.5:LRA=11,volume=${music.volume},` +
-          `afade=t=in:d=0.5,afade=t=out:st=${Math.max(0, sec - 1.5)}:d=1.5[a]`;
-        await ffmpeg([...concat, '-stream_loop', '-1', '-i', files.get(music.assetId)!.file, '-filter_complex', a,
-          '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', String(sec), ...tail], opts);
+        await ffmpeg([
+          ...concat, '-stream_loop', '-1', '-i', musicFile!,
+          '-filter_complex', musicFilter(1),
+          '-map', '0:v', '-map', '[a]', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', String(sec), ...tail,
+        ], opts);
       }
     } else {
-      // Nối các cảnh bằng xfade ngắn khớp đúng đỉnh Cross-Zoom (tổng thời lượng giữ nguyên chính xác = sec).
       const inputs = scenes.flatMap((_, i) => ['-i', `s${i}.mp4`]);
       const steps: string[] = scenes.map((_, i) => `[${i}:v]fps=30,settb=1/30000[vs${i}]`);
       let cur = 'vs0';
@@ -483,16 +499,12 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
       }
       steps.push(`[${cur}]format=yuv420p[vout]`);
       const videoOutArgs = [...videoFlagsFor(finalMode), '-r', String(FPS)];
-      if (!music) {
+      if (!hasAudio) {
         await ffmpeg([...inputs, '-filter_complex', steps.join(';'), '-map', '[vout]', '-an', ...videoOutArgs, '-t', String(sec), ...tail], opts);
       } else {
-        const audioIdx = scenes.length;
-        steps.push(
-          `[${audioIdx}:a]atrim=0:${sec},asetpts=N/SR/TB,loudnorm=I=-16:TP=-1.5:LRA=11,volume=${music.volume},` +
-          `afade=t=in:d=0.5,afade=t=out:st=${Math.max(0, sec - 1.5)}:d=1.5[a]`,
-        );
+        steps.push(musicFilter(scenes.length));
         await ffmpeg([
-          ...inputs, '-stream_loop', '-1', '-i', files.get(music.assetId)!.file,
+          ...inputs, '-stream_loop', '-1', '-i', musicFile!,
           '-filter_complex', steps.join(';'),
           '-map', '[vout]', '-map', '[a]', ...videoOutArgs, '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-t', String(sec), ...tail,
         ], opts);
@@ -502,7 +514,7 @@ export async function renderTimeline({ draft, files }: RenderInput, out: string,
     const v = info.streams.find((s) => s.codec_type === 'video');
     const au = info.streams.find((s) => s.codec_type === 'audio');
     const ok = v?.codec_name === 'h264' && v.width === W && v.height === H && v.r_frame_rate === '30/1' &&
-      Math.abs(Number(info.format.duration) - sec) < 0.15 && (music ? au?.codec_name === 'aac' : !au);
+      Math.abs(Number(info.format.duration) - sec) < 0.15 && (hasAudio ? au?.codec_name === 'aac' : !au);
     if (!ok) throw new Error(`Video xuất ra không đạt kiểm tra: ${JSON.stringify({ v, au, d: info.format.duration })}`);
     hooks.onProgress?.(100);
   } catch (e) {

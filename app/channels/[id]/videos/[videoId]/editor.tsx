@@ -11,10 +11,9 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
 import type { Asset, Render } from '@/lib/db';
-import { blankScene, type Draft, EXT_KIND, extError, extOf, FPS, imageSeconds, isFixedTiming, mediaDefaults, newScene, type RefOutfitMode, STYLE_RANGE, totalFrames } from '@/lib/draft';
+import { blankScene, type Draft, EXT_KIND, extError, extOf, FPS, imageSeconds, isFixedTiming, isMotionDance, mediaDefaults, newScene, type RefOutfitMode, STYLE_RANGE, syncMotionDance, totalFrames } from '@/lib/draft';
 import { buildTextClips } from '@/lib/overlay';
-import type { OutfitImageItem } from '@/lib/outfit-query';
-import { type CharacterInfo, fixedSeconds, type ProductInfo, type RestyleResult } from '@/lib/script';
+import { type CharacterInfo, fixedSeconds, type ProductInfo, type OutfitReadResult } from '@/lib/script';
 import { cn } from '@/lib/utils';
 import { ExportCard, MusicCard, PublishCard } from './panels';
 import { SceneCard } from './scene-card';
@@ -26,7 +25,7 @@ export type Prod = ProductInfo & { refIds: string[]; link: string; usedVideoCoun
 type Props = {
   videoId: string; projectId: string; projectName: string; title: string; draft: Draft; assets: Asset[];
   characters: Char[]; products: Prod[]; renders: RenderInfo[]; aiConnected: boolean;
-  searchConnected: boolean; recentRefOutfitIds: string[]; recentLooks: string[];
+  recentLooks: string[];
 };
 export const FLOW_URL = 'https://labs.google/fx/tools/flow';
 
@@ -34,8 +33,6 @@ export function Editor(props: Props) {
   const [title, setTitle] = useState(props.title);
   const [draft, setDraft] = useState(props.draft);
   const [assets, setAssets] = useState(() => Object.fromEntries(props.assets.map((a) => [a.id, a])));
-  const [productsState, setProductsState] = useState(props.products);
-  const [recentIds, setRecentIds] = useState(props.recentRefOutfitIds);
   const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [upload, setUpload] = useState<{ done: number; total: number; name: string } | null>(null);
 
@@ -61,10 +58,14 @@ export function Editor(props: Props) {
       throw new Error('Chưa lưu được thay đổi. Hãy thử lại.');
     }
   }
-  const brandOf = (productIds: string[]) => productsState.find((p) => p.id === productIds[0])?.brand;
+  const brandOf = (productIds: string[]) => props.products.find((p) => p.id === productIds[0])?.brand;
   const patchDraft = (p: Partial<Draft>) => {
     let next: Draft = { ...latest.current.draft, ...p };
-    const affectsText = 'scenes' in p || 'ctaText' in p || 'style' in p || 'productIds' in p;
+    if ('style' in p || 'motionRef' in p || 'lookRefIds' in p || 'productIds' in p) {
+      next = syncMotionDance(next, props.products.find((x) => x.id === next.productIds[0])?.refIds ?? []);
+      if (isMotionDance(next)) next.characterId ??= props.characters[0]?.id ?? null;
+    }
+    const affectsText = 'scenes' in p || 'ctaText' in p || 'style' in p || 'productIds' in p || 'multiScene' in p || 'outdoor' in p || 'motionRef' in p;
     if (!('textClips' in p) && next.textAuto && affectsText) {
       next = { ...next, textClips: buildTextClips(next, brandOf(next.productIds)) };
     }
@@ -105,40 +106,11 @@ export function Editor(props: Props) {
     setUpload(null);
   }
 
-  async function restyleScene(sceneId: string, note?: string) {
-    const d = latest.current.draft;
-    const idx = d.scenes.findIndex((x) => x.id === sceneId);
-    if (idx < 0) return;
-    const target = d.scenes[idx];
-    const brief = (s: typeof target) => ({ text: s.text, stylingSummary: s.stylingSummary, stylingNote: s.stylingNote, tag: s.tag });
-    const res = await api<RestyleResult>(`/api/videos/${props.videoId}/scenes/restyle`, 'POST', {
-      topic: d.topic,
-      style: d.style,
-      setting: d.setting,
-      productIds: d.productIds,
-      current: brief(target),
-      others: d.scenes.filter((x) => x.id !== sceneId && x.purpose === 'content').map(brief),
-      note: note?.trim() || undefined,
-    });
-    patchDraft({
-      scenes: latest.current.draft.scenes.map((x) => (x.id === sceneId ? {
-        ...x,
-        text: res.onScreenText,
-        tag: res.tag ?? x.tag,
-        stylingNote: res.stylingNote,
-        stylingSummary: res.stylingSummary,
-        palette: res.palette ?? [],
-        ...(res.videoPrompt && { videoPrompt: res.videoPrompt }),
-      } : x)),
-    });
-    toast.success(`Đã gợi ý outfit mới cho Cảnh ${idx + 1}.`);
-  }
-
   async function describeOutfit(sceneId: string, refOutfitId: string, mode: RefOutfitMode) {
     const d = latest.current.draft;
     const idx = d.scenes.findIndex((x) => x.id === sceneId);
     if (idx < 0) return;
-    const res = await api<RestyleResult>(`/api/videos/${props.videoId}/scenes/describe-outfit`, 'POST', {
+    const res = await api<OutfitReadResult>(`/api/videos/${props.videoId}/scenes/describe-outfit`, 'POST', {
       refOutfitId,
       mode,
       topic: d.topic,
@@ -159,11 +131,15 @@ export function Editor(props: Props) {
     toast.success(`Đã đọc ảnh mẫu và cập nhật chữ cho Cảnh ${idx + 1}.`);
   }
 
-  async function uploadRefOutfit(sceneId: string, file: File) {
+  async function uploadOutfitImage(file: File) {
+    if (EXT_KIND[extOf(file.name)] !== 'image') throw new Error(extError(file.name) ?? `"${file.name}" không phải ảnh.`);
     const a = await uploadFile(props.projectId, file);
-    if (a.kind !== 'image') throw new Error(`"${file.name}" không phải ảnh.`);
     setAssets((m) => ({ ...m, [a.id]: a }));
-    setRecentIds((prev) => [a.id, ...prev.filter((id) => id !== a.id)].slice(0, 24));
+    return a;
+  }
+
+  async function uploadRefOutfit(sceneId: string, file: File) {
+    const a = await uploadOutfitImage(file);
     const cur = latest.current.draft.scenes.find((x) => x.id === sceneId);
     const mode: RefOutfitMode = cur?.refOutfitMode ?? 'shop';
     patchDraft({
@@ -180,67 +156,17 @@ export function Editor(props: Props) {
     }
   }
 
-  async function pickRemoteOutfit(sceneId: string, item: OutfitImageItem, mode: RefOutfitMode, addToProduct = false) {
-    const primaryProductId = latest.current.draft.productIds[0] ?? null;
-    const res = await api<{ asset: Asset; addedToProduct: boolean }>(`/api/videos/${props.videoId}/scenes/pick-outfit`, 'POST', {
-      imageUrl: item.imageUrl,
-      thumbUrl: item.thumbUrl,
-      mode,
-      addToProduct: addToProduct && !!primaryProductId,
-      productId: primaryProductId,
-    });
-    const a = res.asset;
-    setAssets((m) => ({ ...m, [a.id]: a }));
-    setRecentIds((prev) => [a.id, ...prev.filter((id) => id !== a.id)].slice(0, 24));
-    if (res.addedToProduct && primaryProductId) {
-      setProductsState((list) =>
-        list.map((p) => (p.id === primaryProductId && !p.refIds.includes(a.id) ? { ...p, refIds: [...p.refIds, a.id] } : p)),
-      );
-    }
-    patchDraft({
-      scenes: latest.current.draft.scenes.map((x) => (x.id === sceneId ? { ...x, refOutfitId: a.id, refOutfitMode: mode } : x)),
-    });
-    if (!props.aiConnected) {
-      toast.success(res.addedToProduct ? 'Đã chọn ảnh mẫu và lưu thêm vào ảnh sản phẩm.' : 'Đã chọn ảnh outfit mẫu.');
-      return;
-    }
-    try {
-      await describeOutfit(sceneId, a.id, mode);
-    } catch (e) {
-      toast.error(`Đã lưu ảnh outfit mẫu nhưng AI chưa đọc được: ${(e as Error).message}`);
-    }
-  }
-
-  async function pickLocalOutfit(sceneId: string, assetId: string, mode: RefOutfitMode) {
-    setRecentIds((prev) => [assetId, ...prev.filter((id) => id !== assetId)].slice(0, 24));
-    patchDraft({
-      scenes: latest.current.draft.scenes.map((x) => (x.id === sceneId ? { ...x, refOutfitId: assetId, refOutfitMode: mode } : x)),
-    });
-    if (!props.aiConnected) {
-      toast.success('Đã chọn ảnh outfit mẫu.');
-      return;
-    }
-    try {
-      await describeOutfit(sceneId, assetId, mode);
-    } catch (e) {
-      toast.error(`Đã chọn ảnh outfit mẫu nhưng AI chưa đọc được: ${(e as Error).message}`);
-    }
-  }
-
   const frames = totalFrames(draft.scenes);
   const sec = frames / FPS;
   const [minSec, maxSec] = STYLE_RANGE[draft.style];
   const filled = draft.scenes.filter((s) => s.assetId).length;
   const character = props.characters.find((c) => c.id === draft.characterId);
-  const byId = new Map(productsState.map((p) => [p.id, p]));
+  const byId = new Map(props.products.map((p) => [p.id, p]));
   const chosen = draft.productIds.map((id) => byId.get(id)).filter((p): p is Prod => !!p);
   const fixed = isFixedTiming(draft.style);
+  const noText = isMotionDance(draft) && !draft.ctaText && !draft.scenes.some((s) => s.videoPrompt.trim()); // dance theo video mẫu không cần chữ
   const expectedSecs = fixed ? fixedSeconds(draft.style, draft.scenes.map((s) => s.purpose)) : [];
   const timingDrifted = fixed && draft.scenes.some((s, i) => Math.abs(s.durationFrames - Math.round((expectedSecs[i] ?? 0) * FPS)) > 1);
-  const usedRefByScene: Record<string, number> = {};
-  draft.scenes.forEach((s, idx) => { if (s.refOutfitId && usedRefByScene[s.refOutfitId] === undefined) usedRefByScene[s.refOutfitId] = idx; });
-  const recentOutfits = recentIds.map((id) => assets[id]).filter((a): a is Asset => !!a && a.kind === 'image');
-
   return (
     <div className="space-y-6">
       <div className="space-y-1">
@@ -262,8 +188,8 @@ export function Editor(props: Props) {
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="space-y-6">
           <ScriptCard projectId={props.projectId} videoId={props.videoId} channel={props.projectName} draft={draft} aiConnected={props.aiConnected}
-            characters={props.characters} products={productsState} assets={assets} recentLooks={props.recentLooks}
-            onChange={patchDraft} onTitle={(t) => change({ title: t })} getDraft={() => latest.current.draft} />
+            characters={props.characters} products={props.products} assets={assets} recentLooks={props.recentLooks}
+            onChange={patchDraft} onTitle={(t) => change({ title: t })} onUploadOutfit={uploadOutfitImage} getDraft={() => latest.current.draft} />
 
           <Card>
             <CardHeader>
@@ -290,17 +216,12 @@ export function Editor(props: Props) {
               )}
               <ol className="space-y-4">
                 {draft.scenes.map((s, i) => (
-                  <SceneCard key={s.id} index={i} scene={s} asset={s.assetId ? assets[s.assetId] : undefined} assets={assets}
-                    projectId={props.projectId} character={character} products={chosen} style={draft.style} setting={draft.setting} outdoor={draft.outdoor} topic={draft.topic}
+                  <SceneCard key={s.id} index={i} scene={s} asset={s.assetId ? assets[s.assetId] : undefined}
+                    assets={assets}
+                    projectId={props.projectId} character={character} products={chosen} style={draft.style} setting={draft.setting} outdoor={draft.outdoor} motionDance={isMotionDance(draft) && !s.videoPrompt.trim()} multiScene={draft.multiScene} topic={draft.topic}
                     hookOptions={s.purpose === 'hook' ? draft.hookOptions : []} busy={!!upload}
-                    searchConnected={props.searchConnected}
-                    recentOutfits={recentOutfits}
-                    usedRefByScene={usedRefByScene}
-                    onRestyle={props.aiConnected && fixed && s.purpose === 'content' ? (note) => restyleScene(s.id, note) : undefined}
                     onUploadRefOutfit={fixed && s.purpose === 'content' ? (f) => uploadRefOutfit(s.id, f) : undefined}
                     onDescribeOutfit={props.aiConnected && fixed && s.purpose === 'content' ? (refId, mode) => describeOutfit(s.id, refId, mode) : undefined}
-                    onPickRemoteOutfit={fixed && s.purpose === 'content' ? (item, mode, addToProduct) => pickRemoteOutfit(s.id, item, mode, addToProduct) : undefined}
-                    onPickLocalOutfit={fixed && s.purpose === 'content' ? (assetId, mode) => pickLocalOutfit(s.id, assetId, mode) : undefined}
                     onChange={(p) => patchDraft({ scenes: latest.current.draft.scenes.map((x) => (x.id === s.id ? { ...x, ...p } : x)) })}
                     onRemove={() => {
                       const cur = latest.current.draft;
@@ -315,7 +236,7 @@ export function Editor(props: Props) {
                     onFiles={(f) => addFiles(f, s.id)} />
                 ))}
               </ol>
-              {draft.scenes.length > 0 && (
+              {draft.scenes.length > 0 && !noText && (
                 <div className="space-y-1.5 rounded-lg border bg-muted/30 p-3">
                   <Label htmlFor="cta-text" className="text-xs font-medium">Câu mời bình luận ở 1,5 giây cuối (đè lên cảnh cuối, không tốn clip Flow)</Label>
                   <Input id="cta-text" value={draft.ctaText} maxLength={80} className="bg-background text-sm"

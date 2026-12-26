@@ -36,12 +36,19 @@ export const FIT_LABELS: Record<Fit, string> = {
   contain: 'Giữ trọn ảnh, nền mờ',
 };
 
+export const SHOT_SIZES = ['full', 'medium'] as const;
+export type ShotSize = (typeof SHOT_SIZES)[number];
+export const SHOT_SIZE_LABELS: Record<ShotSize, string> = {
+  full: 'Toàn thân',
+  medium: 'Trung cảnh (ngang đùi)',
+};
+
 const uuid = z.uuid();
 export const STYLES = ['dance', 'vlog', 'walk', 'looks', 'showcase'] as const;
 export type Style = (typeof STYLES)[number];
 export const STYLE_LABELS: Record<Style, string> = {
   looks: 'Stylist 3 Bản Phối (Mặc cơ bản → Phối có gu)',
-  showcase: 'Showcase 1 Set (Phòng thay đồ nắng ấm)',
+  showcase: 'Showcase 1 Set (Phòng thay đồ rèm trắng)',
   walk: 'Dạo phố thực tế (Mẹo chọn đồ theo điểm đến)',
   vlog: 'Daily Stylist Vlog (Thử & chốt outfit)',
   dance: 'Chuyển động theo nhịp nhạc',
@@ -49,9 +56,11 @@ export const STYLE_LABELS: Record<Style, string> = {
 /** Kiểu cắt cảnh theo thời lượng cố định của kịch bản: chỉ lấy phần đầu của clip Flow, không theo độ dài clip. */
 export const FIXED_TIMING_STYLES: readonly Style[] = ['looks', 'showcase'];
 export const isFixedTiming = (s: Style) => FIXED_TIMING_STYLES.includes(s);
+/** Số ảnh outfit mẫu chọn ở bước 1: kiểu 3 bản phối mỗi bản một ảnh, mọi kiểu khác một ảnh cho cả video. */
+export const maxLookRefs = (s: Style) => (s === 'looks' ? 3 : 1);
 /** Khoảng tổng thời lượng nên có (giây). Kiểu đổi đồ/showcase: 8–16 giây nhịp gọn giữ chân kênh AI affiliate. */
 export const STYLE_RANGE: Record<Style, [number, number]> = {
-  dance: [12, 20], vlog: [12, 20], walk: [12, 20], looks: [8, 16], showcase: [8, 16],
+  dance: [8, 20], vlog: [12, 20], walk: [12, 20], looks: [8, 16], showcase: [8, 16],
 };
 export const MEDIA_SOURCES = ['flow', 'real_photo'] as const;
 export const REF_OUTFIT_MODES = ['shop', 'inspo'] as const;
@@ -150,7 +159,10 @@ export function parseTextRuns(text: string): { text: string; highlight: boolean 
 export function highlightColorFor(style: Pick<TextStyle, 'color' | 'preset'>): string {
   const c = style.color.toUpperCase();
   if (style.preset === 'box_yellow' || style.preset === 'box_light') return '#E11D48';
-  if (style.preset === 'none' && (c === '#111111' || c === '#000000')) return '#E11D48';
+  if (style.preset === 'none') {
+    const r = Number.parseInt(c.slice(1, 3), 16), g = Number.parseInt(c.slice(3, 5), 16), b = Number.parseInt(c.slice(5, 7), 16);
+    if (0.299 * r + 0.587 * g + 0.114 * b < 110) return '#E11D48';
+  }
   if (c === '#FFE500' || c === '#FACC15') return '#FFFFFF';
   return '#FFE500';
 }
@@ -189,10 +201,14 @@ export const SceneSchema = z.preprocess(legacyPrompt, z.object({
   palette: z.array(z.string().regex(/^#[0-9a-fA-F]{6}$/)).max(3).catch([]).default([]),
   /** Nhãn chủ đề nhỏ cạnh hông (XUÂN, THU/ĐÔNG → TẾT…). */
   tag: z.string().max(40).catch('').default(''),
-  /** Ảnh outfit mẫu (từ shop hoặc Pinterest) để chép nguyên bộ phối sang nhân vật (Outfit Transfer). */
+  /** Ảnh outfit mẫu (từ shop hoặc ảnh tham khảo) để chép nguyên bộ phối sang nhân vật (Outfit Transfer). */
   refOutfitId: uuid.nullable().catch(null).default(null),
-  /** 'shop': ảnh mẫu của chính shop (2 ảnh: nhân vật + ảnh shop); 'inspo': ảnh phối tham khảo từ Pinterest/shop khác (3 ảnh). */
+  /** 'shop': ảnh mẫu của chính shop (2 ảnh: nhân vật + ảnh shop); 'inspo': ảnh phối tham khảo từ nguồn khác (3 ảnh). */
   refOutfitMode: z.enum(REF_OUTFIT_MODES).catch('shop').default('shop'),
+  /** Cỡ cảnh quay/ghép ảnh: 'full' (toàn thân) hoặc 'medium' (trung cảnh từ ngang đùi lên để đổi nhịp thị giác). */
+  shotSize: z.enum(SHOT_SIZES).catch('full').default('full'),
+  /** Bối cảnh riêng của cảnh này (tiếng Anh/Việt) khi bật chế độ Đa bối cảnh; để trống sẽ theo bối cảnh chung. */
+  sceneSetting: z.string().max(300).catch('').default(''),
 }));
 
 export const DraftSchema = z.object({
@@ -210,8 +226,14 @@ export const DraftSchema = z.object({
   setting: z.string().max(300).default(''), // bối cảnh do người dùng chọn; trống thì AI tự chọn
   /** true: review ở ngoài, prompt ghép đồ thay nền ảnh Master bằng `setting`. false: giữ nguyên nền ảnh Master. */
   outdoor: z.boolean().default(false),
+  /** true: bật Format Phản biện ❌/✅ + Đa bối cảnh đời thật từng cảnh + Xen kẽ Toàn thân/Trung cảnh. */
+  multiScene: z.boolean().catch(false).default(false),
+  /** Kiểu dance: true là một clip liền sửa từ video dance mẫu (Flow video-to-video); false là AI tự viết 4–5 cảnh. */
+  motionRef: z.boolean().catch(true).default(true),
   characterId: uuid.nullable().default(null),
   productIds: z.array(uuid).max(10).default([]),
+  /** Ảnh outfit mẫu chọn trước khi viết kịch bản, theo thứ tự STYLE 01–03 (kiểu khác chỉ dùng ảnh đầu). */
+  lookRefIds: z.array(uuid).max(3).catch([]).default([]),
   caption: z.string().max(2200).default(''),
   /** 3–4 phương án caption ngắn tự nhiên theo nhiều màu sắc để chọn nhanh. */
   captionOptions: z.array(z.string().max(300)).max(5).default([]),
@@ -219,9 +241,30 @@ export const DraftSchema = z.object({
 });
 export type Scene = z.infer<typeof SceneSchema>;
 export type Draft = z.infer<typeof DraftSchema>;
+export const isMotionDance = (d: Pick<Draft, 'style' | 'motionRef'>) => d.style === 'dance' && d.motionRef;
 export const EMPTY_DRAFT: Draft = DraftSchema.parse({ scenes: [], music: null });
 
 export type MediaInfo = { id: string; kind: 'image' | 'video' | 'audio'; width: number; height: number; durationMs: number | null };
+
+/** Ảnh mẫu chính là ảnh sản phẩm, hoặc chưa có ảnh sản phẩm: chép nguyên bộ từ ảnh mẫu ('shop'); còn lại là phối tham khảo ('inspo'). */
+export const refModeFor = (refId: string | null, productRefIds: string[]): RefOutfitMode =>
+  refId && productRefIds.length && !productRefIds.includes(refId) ? 'inspo' : 'shop';
+
+/**
+ * Dance theo video mẫu không cần kịch bản: tự có sẵn một cảnh, outfit và sản phẩm của cảnh đi theo lựa chọn ở bước 1.
+ * Cảnh không có videoPrompt nên dài đúng bằng clip thả vào và không bị cắt đầu khi dựng, giữ khớp nhạc.
+ * Đang có cảnh viết theo kịch bản thì để yên; rời kiểu này thì bỏ cảnh nhảy còn trống.
+ */
+export function syncMotionDance(d: Draft, productRefIds: string[]): Draft {
+  if (!isMotionDance(d)) {
+    const untouched = d.scenes.length === 1 && d.scenes.every((s) => s.purpose === 'hook' && !s.assetId && !s.videoPrompt && !s.text);
+    return untouched ? { ...d, scenes: [] } : d;
+  }
+  if (d.scenes.some((s) => s.videoPrompt.trim())) return d;
+  const refOutfitId = d.lookRefIds[0] ?? null;
+  const scenes: Scene[] = d.scenes.length ? d.scenes : [{ ...blankScene(), purpose: 'hook', durationFrames: 10 * FPS }]; // 10 giây chỉ là số tạm khi chưa có clip
+  return { ...d, scenes: scenes.map((s) => ({ ...s, refOutfitId, refOutfitMode: refModeFor(refOutfitId, productRefIds), showsProduct: d.productIds.length > 0 })) };
+}
 
 export const totalFrames = (scenes: Scene[]) => scenes.reduce((s, c) => s + c.durationFrames, 0);
 const half = (sec: number) => Math.round(sec * 2) / 2;

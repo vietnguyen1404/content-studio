@@ -2,8 +2,10 @@
 import ffprobeInstaller from '@ffprobe-installer/ffprobe';
 import ffmpegStatic from 'ffmpeg-static';
 import { type ChildProcess, spawn } from 'node:child_process';
+import { existsSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { EXT_KIND } from './draft';
+import { removeStarFromImage, STAR_ROI } from './watermark';
 
 export const FFMPEG = ffmpegStatic as string;
 export const FFPROBE = ffprobeInstaller.path;
@@ -94,4 +96,30 @@ export async function importFile(dir: string, src: string, fileName: string): Pr
   let [width, height] = [v.width!, v.height!];
   if (width > height !== t.width! > t.height!) [width, height] = [height, width];
   return { kind, path: rel(media), thumbPath: rel(thumb), width, height, durationMs: kind === 'video' ? duration : null };
+}
+
+/**
+ * Bản không có ngôi sao Google Flow của một ảnh dọc 9:16 (PNG không nén mất hình, nằm cạnh ảnh gốc, làm một lần).
+ * Đưa ảnh có sao trở lại Flow thì sao dính luôn vào clip. Ảnh không có sao thì trả về chính nó.
+ */
+export async function starFreeImage(file: string): Promise<string> {
+  const out = path.join(path.dirname(file), 'nostar.png');
+  if (existsSync(out)) return out;
+  const v = (await probe(file)).streams.find((s) => s.codec_type === 'video');
+  if (!v?.width || !v.height || v.width * STAR_ROI.height !== v.height * STAR_ROI.width) return file;
+  const k = v.width / STAR_ROI.width, n = Math.round(STAR_ROI.size * k), x = Math.round(STAR_ROI.x * k), y = Math.round(STAR_ROI.y * k);
+  const tmp = `${out}.${crypto.randomUUID()}`, roi = `${tmp}.rgb`, png = `${tmp}.png`;
+  try {
+    await ffmpeg(['-i', file, '-frames:v', '1', '-vf', `format=gbrp,crop=${n}:${n}:${x}:${y}`, '-pix_fmt', 'gbrp', '-f', 'rawvideo', roi]);
+    const rgb = readFileSync(roi);
+    if (!removeStarFromImage(rgb, n)) return file;
+    writeFileSync(roi, rgb);
+    await ffmpeg(['-i', file, '-f', 'rawvideo', '-pixel_format', 'gbrp', '-video_size', `${n}x${n}`, '-i', roi,
+      '-filter_complex', `[0:v]format=gbrp[bg];[bg][1:v]overlay=${x}:${y}:format=gbrp,format=rgb24`, '-frames:v', '1', png]);
+    renameSync(png, out);
+    return out;
+  } finally {
+    rmSync(roi, { force: true });
+    rmSync(png, { force: true });
+  }
 }

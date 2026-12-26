@@ -13,7 +13,7 @@ import { Progress } from '@/components/ui/progress';
 import { Slider } from '@/components/ui/slider';
 import { Textarea } from '@/components/ui/textarea';
 import type { Asset } from '@/lib/db';
-import type { Draft } from '@/lib/draft';
+import { type Draft, isMotionDance } from '@/lib/draft';
 import { type Prod, PickButton, type RenderInfo, Step } from './editor';
 import { cn } from '@/lib/utils';
 
@@ -40,7 +40,7 @@ export function MusicCard({ music, asset, busy, onChange, onFiles }: {
           </>
         ) : (
           <>
-            <p className="text-sm text-muted-foreground">Chưa ghép nhạc: video xuất ra không có tiếng, bạn thêm nhạc khi đăng.</p>
+            <p className="text-sm text-muted-foreground">Chưa ghép nhạc: video xuất ra không có tiếng, bạn thêm nhạc trend khi đăng.</p>
             <PickButton label="Chọn tệp nhạc" accept="audio/*,.mp3,.m4a,.wav" disabled={busy} onFiles={onFiles} />
           </>
         )}
@@ -150,7 +150,7 @@ export function PublishCard({ draft, products, onChange }: { draft: Draft; produ
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2"><Step n={5} /> Đăng bài</CardTitle>
-        <CardDescription>AI viết sẵn khi viết kịch bản. Sửa tùy ý.</CardDescription>
+        <CardDescription>{isMotionDance(draft) ? 'Video nhảy không qua kịch bản AI, bạn tự viết caption.' : 'AI viết sẵn khi viết kịch bản. Sửa tùy ý.'}</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <div className="space-y-1.5">

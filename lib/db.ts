@@ -56,12 +56,14 @@ const MIGRATIONS = [
    );`,
   // Lần xuất là bản làm nét của một lần xuất khác (id của lần đó).
   `ALTER TABLE render ADD COLUMN enhanced_from TEXT;`,
+  // Ảnh Master riêng cho video dance: nhân vật trong căn hộ có đèn LED tên, làm nền cố định khi ghép outfit.
+  `ALTER TABLE character ADD COLUMN dance_master_id TEXT;`,
 ];
 
 export type Project = { id: string; name: string; platforms: string; created_at: string };
 export type Character = {
   id: string; project_id: string; name: string; description: string; ref_ids: string; in_flow: number;
-  master_id: string | null; home_id: string | null; created_at: string;
+  master_id: string | null; home_id: string | null; dance_master_id: string | null; created_at: string;
 };
 export type Product = {
   id: string; project_id: string; name: string; link: string; price: string; facts: string; avoid: string; ref_ids: string;
@@ -198,7 +200,7 @@ export function updateRender(id: string, f: Partial<Pick<Render, 'status' | 'pro
 // ---- Thư viện: nhân vật và sản phẩm. Ảnh tham chiếu là asset của kênh, lưu danh sách id dạng JSON. ----
 type LibTable = 'character' | 'product';
 const LIB_FIELDS: Record<LibTable, string[]> = {
-  character: ['name', 'description', 'ref_ids', 'in_flow', 'master_id', 'home_id'],
+  character: ['name', 'description', 'ref_ids', 'in_flow', 'master_id', 'home_id', 'dance_master_id'],
   product: ['name', 'link', 'price', 'facts', 'avoid', 'ref_ids', 'visual_spec', 'brand'],
 };
 export const characters = (projectId: string) => all<Character>('SELECT * FROM character WHERE project_id = ? ORDER BY created_at', projectId);
@@ -247,7 +249,7 @@ export const toProductInfo = (x: Product) => ({
   id: x.id, name: x.name, price: x.price, facts: x.facts, avoid: x.avoid, visualSpec: x.visual_spec, brand: x.brand,
 });
 export const toCharacterInfo = (c: Character) => ({
-  id: c.id, name: c.name, description: c.description, inFlow: c.in_flow === 1, masterId: c.master_id, homeId: c.home_id,
+  id: c.id, name: c.name, description: c.description, inFlow: c.in_flow === 1, masterId: c.master_id, homeId: c.home_id, danceMasterId: c.dance_master_id,
 });
 
 export const posts = (projectId: string, limit = 30) =>
@@ -260,39 +262,6 @@ export function createPost(p: Omit<Post, 'id' | 'created_at'>) {
 }
 export const deletePost = (id: string) => db().prepare('DELETE FROM post WHERE id = ?').run(id).changes > 0;
 
-const SEARCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 ngày
-
-/** Lấy kết quả tìm ảnh đã cache nếu còn hạn; trả null nếu chưa có hoặc đã cũ. */
-export function getOutfitSearchCache<T>(cacheKey: string, maxAgeMs = SEARCH_CACHE_TTL_MS): T[] | null {
-  const row = one<{ items: string; created_at: string }>(
-    'SELECT items, created_at FROM outfit_search_cache WHERE cache_key = ?',
-    cacheKey,
-  );
-  if (!row) return null;
-  const age = Date.now() - Date.parse(row.created_at);
-  if (!Number.isFinite(age) || age > maxAgeMs) return null;
-  try {
-    const parsed = JSON.parse(row.items);
-    return Array.isArray(parsed) ? (parsed as T[]) : null;
-  } catch {
-    return null;
-  }
-}
-
-/** Lưu cache kết quả tìm ảnh và giữ tối đa 200 từ khóa gần nhất để DB gọn nhẹ. */
-export function setOutfitSearchCache(cacheKey: string, items: unknown[]) {
-  const d = db();
-  d.prepare(
-    `INSERT INTO outfit_search_cache (cache_key, items, created_at) VALUES (?, ?, ?)
-     ON CONFLICT(cache_key) DO UPDATE SET items = excluded.items, created_at = excluded.created_at`,
-  ).run(cacheKey, JSON.stringify(items), now());
-  d.prepare(
-    `DELETE FROM outfit_search_cache
-     WHERE cache_key NOT IN (SELECT cache_key FROM outfit_search_cache ORDER BY created_at DESC LIMIT 200)`,
-  ).run();
-}
-
-/** Danh sách assetId ảnh outfit mẫu đã từng dùng trong các video của kênh (mới nhất trước), để tái sử dụng không tốn lượt tìm. */
 /** Bản phối (tóm tắt + màu) của `limit` video gần nhất có kịch bản, trừ video đang viết: để AI không lặp màu và phụ kiện. */
 export function recentLooks(projectId: string, exceptVideoId: string, limit = 5): string[] {
   const perVideo: string[][] = [];
@@ -304,23 +273,4 @@ export function recentLooks(projectId: string, exceptVideoId: string, limit = 5)
     if (perVideo.length === limit) break;
   }
   return perVideo.flat();
-}
-
-export function recentRefOutfitIds(projectId: string, limit = 24): string[] {
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const v of videos(projectId)) {
-    try {
-      const d = JSON.parse(v.draft) as { scenes?: { refOutfitId?: unknown }[] };
-      if (!Array.isArray(d.scenes)) continue;
-      for (const s of d.scenes) {
-        if (typeof s?.refOutfitId === 'string' && !seen.has(s.refOutfitId)) {
-          seen.add(s.refOutfitId);
-          out.push(s.refOutfitId);
-          if (out.length >= limit) return out;
-        }
-      }
-    } catch { /* bỏ qua bản nháp lỗi nếu có */ }
-  }
-  return out;
 }

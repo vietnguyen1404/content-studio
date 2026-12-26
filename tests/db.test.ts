@@ -48,7 +48,9 @@ test('lưu visual_spec, brand cho sản phẩm và master_id, home_id cho nhân 
   const charId = db.characters(p)[0].id;
   db.updateLibItem('character', charId, { master_id: 'a1', home_id: 'a2' });
   expect(db.toCharacterInfo(db.characters(p)[0])).toMatchObject({ masterId: 'a1', homeId: 'a2' });
-  db.updateLibItem('character', charId, { master_id: null });
+  expect(db.toCharacterInfo(db.characters(p)[0]).danceMasterId).toBeNull();
+  db.updateLibItem('character', charId, { master_id: null, dance_master_id: 'a3' });
+  expect(db.toCharacterInfo(db.characters(p)[0])).toMatchObject({ homeId: 'a2', danceMasterId: 'a3' });
   expect(db.toCharacterInfo(db.characters(p)[0]).masterId).toBeNull();
 });
 
@@ -67,20 +69,6 @@ test('productUsage đếm số video khác đang dùng từng sản phẩm và l
   expect(db.productUsage(p)).toEqual({ [p1]: 2, [p2]: 1 });
   expect(db.productUsage(p, v1)).toEqual({ [p1]: 1 });
   expect(db.productUsage(p, v3)[p3]).toBeUndefined();
-});
-
-test('cache kết quả tìm ảnh outfit và danh sách ảnh mẫu dùng gần đây', () => {
-  const items = [{ id: '1', imageUrl: 'https://i.pinimg.com/a.jpg' }];
-  db.setOutfitSearchCache('pinterest:ao-blazer', items);
-  expect(db.getOutfitSearchCache('pinterest:ao-blazer')).toEqual(items);
-  expect(db.getOutfitSearchCache('pinterest:ao-blazer', -1)).toBeNull(); // quá hạn
-
-  const p = db.createProject('Kênh test recent outfits', ['tiktok']);
-  const v1 = db.createVideo(p, 'V1');
-  const v2 = db.createVideo(p, 'V2');
-  db.updateVideo(v1, { draft: JSON.stringify({ scenes: [{ refOutfitId: 'a1' }, { refOutfitId: 'a2' }] }) });
-  db.updateVideo(v2, { draft: JSON.stringify({ scenes: [{ refOutfitId: 'a2' }, { refOutfitId: 'a3' }] }) });
-  expect(db.recentRefOutfitIds(p)).toEqual(['a2', 'a3', 'a1']);
 });
 
 test('recentLooks: lấy bản phối của các video gần nhất, bỏ video đang viết và cảnh trùng', () => {

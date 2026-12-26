@@ -1,9 +1,12 @@
 import { expect, test } from 'vitest';
-import { EMPTY_DRAFT, FPS } from '../lib/draft';
+import { EMPTY_DRAFT, FPS, mediaDefaults, syncMotionDance } from '../lib/draft';
+import { buildTextClips } from '../lib/overlay';
+import { midGrooveSkipSec } from '../lib/render';
+import { cleanProductKeyword, pinterestUrl } from '../lib/outfit-query';
 import {
-  applyScript, buildDescribeOutfitPrompt, buildHookVideoPrompt, buildRestylePrompt, buildScriptPrompt, detectHookMotion,
+  applyScript, buildDescribeOutfitPrompt, buildHookVideoPrompt, buildScriptPrompt, DEFAULT_ROOM_EN, detectHookMotion,
   fixedSeconds, fullOutfitTransferPrompt, fullTryOnPrompt, fullVideoPrompt, homePhotoPrompt, HOOK_MOTION_PRESETS,
-  lookCountFor, masterPhotoPrompt, outfitSearchUrls, parseRestyle, parseScript, type Script, upcomingOccasions,
+  lookCountFor, masterPhotoPrompt, DANCE_ROOM_EN, motionDancePrompt, parseOutfitRead, parseScript, sceneLocation, type Script, upcomingOccasions,
 } from '../lib/script';
 
 const script: Script = {
@@ -112,7 +115,8 @@ test('kiểu looks (Sunlit Atelier): Mặc Cơ Bản → 3 Bản Phối Có Gu (
   expect(p).toContain('quần short len tăm cạp cao');
   expect(p).toContain('TUYỆT ĐỐI KHÔNG dùng "product", "real_photo"');
   expect(p).toContain('LUẬT STYLIST ĐỘC BẢN CỦA KÊNH');
-  expect(p).toContain('TƯƠNG PHẢN CHẤT LIỆU');
+  expect(p).toContain('MỖI BỘ CHỈ MỘT ĐIỂM NHẤN');
+  expect(p).not.toMatch(/đủ cả 4 lớp|CẤM combo an toàn/);
   expect(p).toContain('1 dòng công thức tỷ lệ / phối chất liệu siêu gọn 4–7 từ');
   expect(p).not.toContain('mediaSource "real_photo"');
 
@@ -136,7 +140,7 @@ test('kiểu looks (Sunlit Atelier): Mặc Cơ Bản → 3 Bản Phối Có Gu (
   expect(applied.textClips.some((c) => c.text === 'OOTD')).toBe(false);
 
   const lookPrompt = fullVideoPrompt(applied.scenes[1], mia, [blazer], 'looks');
-  expect(lookPrompt).toContain('sunlit home fitting studio');
+  expect(lookPrompt).toContain('bright lamp-lit fitting studio');
   expect(lookPrompt).toContain('One clean, physics-driven editorial lookbook motion');
   expect(lookPrompt).toContain('trims up to ~0.75s from the start');
   expect(lookPrompt).not.toContain('pajama');
@@ -158,7 +162,7 @@ test('kiểu looks (Sunlit Atelier): Mặc Cơ Bản → 3 Bản Phối Có Gu (
   const baseKick = buildHookVideoPrompt('heel_kick', { style: 'showcase', seconds: 2.2 });
   expect(baseKick).toContain('cream ribbed cropped camisole top');
   expect(baseKick).toContain('lounge shorts');
-  expect(baseKick).toContain('walnut garment rack');
+  expect(baseKick).toContain('brushed-brass garment rack');
 });
 
 test('kiểu showcase (Sunlit Atelier): 3 cảnh AI Flow (2,2s Base Tối Giản + 3,2s chính diện + 4,7s nắng xiên & CTA = 10,1s)', () => {
@@ -209,12 +213,30 @@ test('prompt ghép đồ (Try-On) và bộ ảnh nền Sunlit Atelier dùng lạ
   expect(offDutyHook).not.toContain('pajama');
   expect(offDutyHook).not.toContain('hair roller');
 
-  expect(masterPhotoPrompt(mia)).toContain('walnut-and-brushed-brass garment rack');
+  expect(masterPhotoPrompt(mia)).toContain('LED neon sign');
+  // Đèn tên của kênh: có trong ảnh và clip ở phòng mặc định, không lọt sang không gian riêng.
+  expect(masterPhotoPrompt(mia)).toContain('no text anywhere except the Minh Anh neon sign');
+  expect(masterPhotoPrompt(mia, 'phố cổ Hội An')).not.toMatch(/neon|Minh Anh/);
+  const lookScene = { ...applyScript(EMPTY_DRAFT, script).scenes[1], purpose: 'content' as const };
+  expect(fullVideoPrompt(lookScene, mia, [blazer], 'looks')).toContain('neon name sign on the wall stays exactly');
+  expect(fullVideoPrompt(lookScene, mia, [blazer], 'looks', 'phố cổ Hội An')).not.toContain('neon');
+  expect(DEFAULT_ROOM_EN).not.toContain('"'); // AI chép đoạn này vào JSON
   // Đã cài trong Flow vẫn phải kèm mô tả, nếu không Flow tự đoán màu da, tóc, dáng.
   for (const p of [masterPhotoPrompt, homePhotoPrompt]) expect(p({ ...mia, inFlow: true })).toContain(`Mia, ${mia.description}`);
   expect(homePhotoPrompt({ ...mia, inFlow: true })).toContain('chic off-duty fashion model');
   expect(homePhotoPrompt({ ...mia, inFlow: true })).toContain('lounge shorts');
   expect(homePhotoPrompt({ ...mia, inFlow: true })).not.toContain('pajama');
+  // Màu da của mọi ảnh ghép đồ chép từ hai ảnh gốc này.
+  for (const p of [masterPhotoPrompt(mia), homePhotoPrompt(mia)]) {
+    expect(p).toContain('very fair, bright porcelain-white skin');
+    expect(p.indexOf('her skin:')).toBeLessThan(p.indexOf('wearing')); // tả da trước đồ mặc và phòng, để cuối prompt AI hay bỏ qua
+    expect(p).not.toMatch(/sunlit|sunbeam|sunlight|daylight|curtain/); // nắng từ phía sau làm da tối
+    expect(p).toContain('eyes locked on the lens');
+    expect(p).not.toContain('head to shoes');
+  }
+  expect(homePhotoPrompt(mia)).toContain('Barefoot');
+  expect(homePhotoPrompt(mia)).toContain('square to the lens'); // chính diện để thấy rõ mặt trước món đồ khi ghép
+  expect(homePhotoPrompt(mia) + offDutyHook).not.toContain('flat slides');
 });
 
 test('lịch mùa vụ trả về các dịp trong 60 ngày tới theo thứ tự gần nhất trước', () => {
@@ -224,21 +246,8 @@ test('lịch mùa vụ trả về các dịp trong 60 ngày tới theo thứ t�
   expect(dec).toContain('Valentine (14/2)');
 });
 
-test('đổi bản phối riêng cho 1 cảnh: kèm luật stylist độc bản, tránh trùng và đọc được JSON trả về', () => {
-  const prompt = buildRestylePrompt({
-    topic: 'phối áo croptop trắng',
-    style: 'looks',
-    setting: '',
-    current: { text: 'Jeans suông', stylingSummary: 'Jeans xanh + sneaker trắng', stylingNote: 'blue jeans', tag: 'DẠO PHỐ' },
-    others: [{ stylingSummary: 'Váy chữ A be + loafer nâu', stylingNote: 'beige skirt', tag: 'HẸN HÒ' }],
-    products: [blazer],
-    note: 'muốn sang hơn, có boots cao cổ',
-  });
-  expect(prompt).toContain('BỎ HẲN hướng phối này');
-  expect(prompt).toContain('LUẬT STYLIST ĐỘC BẢN CỦA KÊNH');
-  expect(prompt).toContain('công thức phối / mẹo tỷ lệ đáng bấm LƯU');
-
-  const parsed = parseRestyle(`\`\`\`json
+test('đọc được JSON mô tả ảnh outfit mẫu', () => {
+  const parsed = parseOutfitRead(`\`\`\`json
 {
   "onScreenText": "Váy lụa kem + boots nhăn: tôn chân",
   "tag": "TIỆC TỐI",
@@ -267,9 +276,11 @@ test('chép outfit từ ảnh mẫu (Shop 2 ảnh / Pinterest 3 ảnh), prompt �
   expect(visionPrompt).toContain('Sunlit Fitting Atelier');
   expect(visionPrompt).toContain('công thức phối / tỷ lệ siêu gọn 4–7 từ');
 
-  const urls = outfitSearchUrls('ÁO THUN CROPTOP TRƠN FORM RỘNG TRẺ TRUNG Mùa Hè Nữ Cổ Tròn');
-  expect(urls.pinterest).toContain('pinterest.com/search/pins/?q=');
-  expect(urls.google).toContain('google.com/search?tbm=isch&q=');
+  expect(cleanProductKeyword('[Hàng NEW]Áo Thun polo Tay Ngắn Màu Sắc Đơn Giản Top Nữ P1')).toBe('Áo Thun polo Tay Ngắn');
+  expect(cleanProductKeyword('SẴN KHO Áo khoác len nữ cardigan cúc đồng chất len lông thỏ dầy mềm mịn SUMIISHOP mã AL28'))
+    .toBe('Áo khoác len cardigan cúc đồng');
+  expect(cleanProductKeyword('[ MÀU MỚI ] Áo Thắt Eo Ôm Body DILYSHOP 315 - Cổ Tròn Tay Ngắn')).toBe('Áo Thắt Eo Ôm Body Cổ');
+  expect(pinterestUrl('[Hàng NEW]Áo Thun polo Tay Ngắn Nữ P1')).toBe(`https://www.pinterest.com/search/pins/?q=${encodeURIComponent('phối đồ Áo Thun polo Tay Ngắn nữ hàn quốc')}`);
 });
 
 test('stylingNote dài > 300 ký tự không bị Zod âm thầm xóa trắng khi đọc kịch bản', () => {
@@ -291,13 +302,13 @@ test('luật chống viết sai chủ đề: chủ đề ưu tiên, hình khớp
     expect(p).toContain('- Váy lụa + boots — #111111');
     expect(p).toContain('ctaText (BẮT BUỘC');
     expect(p).toContain('để ở link');
-    expect(p).not.toContain('honey-oak wood floor'); // không gian riêng thay hẳn phòng thay đồ, kể cả trong mẫu JSON
+    expect(p).not.toContain('LED neon sign'); // không gian riêng thay hẳn phòng thay đồ, kể cả trong mẫu JSON
     expect(p).not.toMatch(/undefined|90%/);
     expect(() => JSON.parse(p.slice(p.lastIndexOf('\n{\n')))).not.toThrow();
   }
   const looks = buildScriptPrompt({ ...base, style: 'looks', setting: '', seconds: 10 });
   expect(looks).toContain('Trường hợp này CẤM croptop');
-  expect(looks).toContain('honey-oak wood floor');
+  expect(looks).toContain('LED neon sign');
   expect(looks).not.toContain('BẢN PHỐI CỦA CÁC VIDEO GẦN ĐÂY');
   expect(buildScriptPrompt({ ...base, style: 'vlog', setting: '', seconds: 15 })).toContain('CHỈ được là 2.5, 3 hoặc 3.5');
 
@@ -306,7 +317,7 @@ test('luật chống viết sai chủ đề: chủ đề ưu tiên, hình khớp
   expect(wrong).toContain('oversized sweater worn untucked');
   expect(wrong).not.toMatch(/camisole|lounge shorts/);
   const scene = { ...applyScript(EMPTY_DRAFT, script).scenes[0] };
-  expect(fullVideoPrompt(scene, mia, [blazer], 'looks', setting)).not.toMatch(/sunbeam|fitting studio/);
+  expect(fullVideoPrompt(scene, mia, [blazer], 'looks', setting)).not.toMatch(/neon|fitting studio/);
 });
 
 test('mọi prompt ghép đồ: trong phòng khóa nền ảnh Master, chỉ ở ngoài mới thay nền', () => {
@@ -321,7 +332,7 @@ test('mọi prompt ghép đồ: trong phòng khóa nền ảnh Master, chỉ ở
       expect(indoor).toContain('Edit Image 1');
       expect(indoor).toContain('Background lock (from Image 1');
       // Không tả phòng bằng chữ hay đòi ảnh mới: hai thứ này làm AI vẽ lại phòng.
-      expect(indoor).not.toMatch(/fresh new image|garment rack|sunbeam|Background \(REPLACE\)/);
+      expect(indoor).not.toMatch(/fresh new image|garment rack|neon|Background \(REPLACE\)/);
     }
     const outside = p('phố cổ Hội An');
     expect(outside).toContain('place the person in this location: phố cổ Hội An');
@@ -347,7 +358,102 @@ test('mỗi clip phải có một điểm nhấn rõ, không còn lệnh nhún n
       expect(peak).toBeLessThan(0.75 + s.durationFrames / FPS);
     }
   }
-  const restyle = buildRestylePrompt({ topic: 'x', style: 'looks', setting: '', current: { text: '', stylingSummary: '', stylingNote: '', tag: '' }, others: [], products: [blazer] });
   const describe = buildDescribeOutfitPrompt({ topic: 'x', mode: 'shop', setting: '', product: blazer });
-  for (const p of [restyle, describe]) expect(p).toContain('SẢI BƯỚC & DỪNG DỨT KHOÁT');
+  expect(describe).toContain('SẢI BƯỚC & DỪNG DỨT KHOÁT');
+});
+
+test('chế độ mặc định khóa cứng nền gốc cho Ảnh ở nhà và Ảnh Master (kể cả khi AI trả thừa sceneSetting)', () => {
+  const prompt = buildScriptPrompt({ topic: 'Áo sơ mi kẻ sọc', seconds: 12, channel: 'Mia', style: 'looks', setting: '', products: [blazer], forChat: true });
+  expect(prompt).not.toContain('sceneSetting');
+  expect(prompt).not.toContain('voiceText');
+  expect(prompt).toContain('CẤM hỏi so sánh món đồ không hề có trên hình');
+
+  const applied = applyScript({ ...EMPTY_DRAFT, style: 'looks', multiScene: false }, {
+    ...script,
+    scenes: [
+      { ...script.scenes[0], shotSize: 'medium', sceneSetting: 'office corridor' },
+      { ...script.scenes[1], purpose: 'content', shotSize: 'medium', sceneSetting: 'sunlit cafe' },
+    ],
+  });
+  expect(applied.scenes[0].sceneSetting).toBe('');
+  expect(applied.scenes[0].shotSize).toBe('full');
+  expect(applied.scenes[1].sceneSetting).toBe('');
+  expect(applied.scenes[1].shotSize).toBe('full');
+
+  for (const atHome of [true, false]) {
+    for (const shotSize of ['full', 'medium'] as const) {
+      const p = fullTryOnPrompt(blazer, 'cream pleated trousers', { outdoorSetting: '', shotSize, atHome });
+      expect(p).toContain('Edit Image 1:');
+      expect(p).toContain('Background lock (from Image 1 — HIGHEST PRIORITY)');
+      expect(p).not.toContain('Background (REPLACE)');
+    }
+  }
+});
+
+test('ảnh outfit mẫu chọn trước: lệnh tả đúng thứ tự ảnh, kịch bản tự gắn ảnh vào từng bản phối', () => {
+  const base = { topic: 'phối blazer', setting: '', seconds: 10, channel: 'Mia', products: [blazer] };
+  const p = buildScriptPrompt({ ...base, style: 'looks', productImage: true, lookRefs: 2 });
+  expect(p).toContain('Ảnh 1: SẢN PHẨM CHÍNH');
+  expect(p).toContain('Ảnh 2: OUTFIT MẪU cho STYLE 01');
+  expect(p).toContain('Ảnh 3: OUTFIT MẪU cho STYLE 02');
+  expect(p).not.toContain('Ảnh 4:');
+  expect(p).toContain('Bản phối không có ảnh mẫu thì tự phối');
+  expect(buildScriptPrompt({ ...base, style: 'looks', lookRefs: 3 })).toContain('Ảnh 1: OUTFIT MẪU cho STYLE 01');
+  expect(buildScriptPrompt({ ...base, style: 'looks', lookRefs: 3 })).not.toContain('Bản phối không có ảnh mẫu');
+  expect(buildScriptPrompt({ ...base, style: 'showcase', productImage: true, lookRefs: 3 })).not.toContain('Ảnh 3:');
+  expect(buildScriptPrompt({ ...base, style: 'vlog', productImage: true, lookRefs: 1 })).toContain('Ảnh 2: OUTFIT MẪU cho ĐÚNG HAI CẢNH CUỐI');
+  expect(buildScriptPrompt({ ...base, style: 'walk', productImage: true, lookRefs: 3 })).toMatch(/Ảnh 2: OUTFIT MẪU cho MỌI cảnh(?![^]*Ảnh 3:)/);
+  expect(buildScriptPrompt({ ...base, style: 'looks' })).not.toContain('ẢNH ĐÍNH KÈM');
+
+  const [a, b, prod] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const content = { ...script.scenes[1], purpose: 'content' as const };
+  const s = { ...script, scenes: [script.scenes[0], content, content, content] };
+  const refsOf = (style: 'looks' | 'showcase' | 'vlog' | 'walk', lookRefIds: string[], productRefIds: string[]) =>
+    applyScript({ ...EMPTY_DRAFT, style, lookRefIds }, s, { productRefIds }).scenes.map((x) => [x.refOutfitId, x.refOutfitMode]);
+  expect(refsOf('looks', [a, b], [prod])).toEqual([[null, 'shop'], [a, 'inspo'], [b, 'inspo'], [null, 'shop']]);
+  expect(refsOf('looks', [prod], [prod])[1]).toEqual([prod, 'shop']); // ảnh shop đã phối sẵn
+  expect(refsOf('looks', [a], [])[1]).toEqual([a, 'shop']); // chưa có ảnh sản phẩm riêng
+  expect(refsOf('showcase', [a, b], [prod]).slice(1)).toEqual([[a, 'inspo'], [a, 'inspo'], [a, 'inspo']]);
+  expect(refsOf('vlog', [a, b], [prod]).map(([id]) => id)).toEqual([null, null, a, a]); // hai cảnh đầu là bản thử bị loại
+  expect(refsOf('walk', [a, b], [prod]).map(([id]) => id)).toEqual([a, a, a, a]);
+  expect(refsOf('walk', [], [prod]).map(([id]) => id)).toEqual([null, null, null, null]);
+  expect(sceneLocation({ videoPrompt: 'a lantern street' }, ' phố cổ Hội An ')).toBe('phố cổ Hội An');
+  expect(sceneLocation({ videoPrompt: 'a lantern street' }, '')).toContain('"a lantern street"');
+});
+
+test('dance theo video mẫu: tự có một cảnh, không cần kịch bản, clip giữ trọn độ dài và không bị cắt đầu', () => {
+  const [ref, prod] = [crypto.randomUUID(), crypto.randomUUID()];
+  const picked = syncMotionDance({ ...EMPTY_DRAFT, style: 'dance' }, []); // vừa chọn kiểu dance: có sẵn một cảnh
+  expect(picked.scenes).toHaveLength(1);
+  expect(picked.scenes[0]).toMatchObject({ videoPrompt: '', text: '', refOutfitId: null, showsProduct: false });
+  const d = syncMotionDance({ ...picked, lookRefIds: [ref], productIds: [prod] }, [prod]); // chọn outfit sau: cảnh đi theo
+  expect(d.scenes).toHaveLength(1);
+  expect(d.scenes[0]).toMatchObject({ id: picked.scenes[0].id, refOutfitId: ref, refOutfitMode: 'inspo', showsProduct: true });
+  expect(buildTextClips(d)).toEqual([]); // dance không cần chữ
+  expect(syncMotionDance({ ...d, style: 'vlog' }, []).scenes).toEqual([]); // đổi kiểu: bỏ cảnh nhảy còn trống
+  const withClip = { ...d, scenes: [{ ...d.scenes[0], assetId: ref }] };
+  expect(syncMotionDance({ ...withClip, style: 'vlog' }, []).scenes).toEqual(withClip.scenes); // đã có clip thì giữ
+  const scripted = applyScript({ ...EMPTY_DRAFT, style: 'dance' }, script);
+  expect(syncMotionDance({ ...scripted, lookRefIds: [ref] }, []).scenes).toEqual(scripted.scenes); // cảnh theo kịch bản: để yên
+
+  const clip = { ...d.scenes[0], ...mediaDefaults({ id: ref, kind: 'video', width: 1080, height: 1920, durationMs: 9_500 }, 0) };
+  expect(clip.durationFrames).toBe(9.5 * FPS);
+  expect(midGrooveSkipSec({ ...clip, durationFrames: 6 * FPS }, 9.5, false)).toBe(0); // rút ngắn cảnh vẫn không lệch nhạc
+  expect(motionDancePrompt()).toContain('Keep the exact body motion');
+
+  // Nền mặc định: căn hộ cao cấp có đèn tên; không gian người dùng nhập thì thay hẳn, không kèm đèn tên.
+  expect(DANCE_ROOM_EN).toMatch(/luxury high-rise apartment.*Minh Anh/);
+  expect(DANCE_ROOM_EN).not.toContain('"');
+  expect(motionDancePrompt()).toContain('exact location in the attached image'); // nền theo ảnh ghép, không tả lại bằng lời để khỏi chọi nhau
+  expect(motionDancePrompt()).not.toContain(DANCE_ROOM_EN);
+  expect(motionDancePrompt('', false)).toContain(DANCE_ROOM_EN);
+  expect(masterPhotoPrompt(mia, DANCE_ROOM_EN)).toMatch(/luxury high-rise apartment[^]*no text anywhere except the Minh Anh neon sign/);
+  expect(masterPhotoPrompt(mia, DANCE_ROOM_EN)).not.toContain('fitting atelier');
+  expect(motionDancePrompt('', false)).toContain('ignore the background of the attached image');
+  expect(motionDancePrompt('rooftop', false)).toContain('rooftop');
+  expect(motionDancePrompt('rooftop')).not.toMatch(/neon|Minh Anh/);
+  for (const mode of ['shop', 'inspo'] as const) {
+    expect(fullOutfitTransferPrompt(mode, blazer, { outdoorSetting: DANCE_ROOM_EN })).toContain('No added text except the Minh Anh neon sign');
+    expect(fullOutfitTransferPrompt(mode, blazer)).toContain('No added text, no watermark');
+  }
 });

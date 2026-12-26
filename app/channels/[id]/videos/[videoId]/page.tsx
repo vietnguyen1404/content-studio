@@ -1,8 +1,7 @@
 import { notFound } from 'next/navigation';
-import { assets, characters, products, productUsage, project, recentLooks, recentRefOutfitIds, renders, toCharacterInfo, toProductInfo, video } from '@/lib/db';
+import { assets, characters, products, productUsage, project, recentLooks, renders, toCharacterInfo, toProductInfo, video } from '@/lib/db';
 import { DraftSchema } from '@/lib/draft';
 import { hasKey } from '@/lib/gemini';
-import { searchStatus } from '@/lib/image-search';
 import { Editor } from './editor';
 
 export default async function VideoPage({ params }: PageProps<'/channels/[id]/videos/[videoId]'>) {
@@ -26,9 +25,7 @@ export default async function VideoPage({ params }: PageProps<'/channels/[id]/vi
       products={newestProducts.map((x) => ({ ...toProductInfo(x), link: x.link, refIds: refs(x), usedVideoCount: usage[x.id] ?? 0 }))}
       renders={renders(v.id).map(({ timeline, ...r }) => r)}
       aiConnected={hasKey()}
-      searchConnected={searchStatus().connected}
       recentLooks={recentLooks(p.id, v.id)}
-      recentRefOutfitIds={recentRefOutfitIds(p.id)}
     />
   );
 }

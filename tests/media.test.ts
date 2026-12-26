@@ -219,9 +219,9 @@ describe('dựng video', () => {
     expect(resolveVideoZoom(look1, 1, 'vlog')).toBe('none');
     expect(videoZoomFilter('none', 60)).toBeNull();
     expect(videoZoomFilter('hook_buildup', 60)).toContain('perspective=');
-    // Mọi cú đổi đồ (hook → cảnh 2, hoặc look → look của looks) dùng Hard Cut 0s sắc lẹm; riêng showcase cảnh 2→3 (cùng 1 set đồ) dùng 0,18s Cross-Zoom.
+    // Mọi chuyển cảnh đều dùng Hard Cut 0s sắc lẹm (triệt tiêu hoàn toàn bóng ma xfade chồng 2 khung hình).
     expect(transitionSec(hookScene, look1, 'showcase')).toBe(0);
-    expect(transitionSec(look1, look2, 'showcase')).toBe(0.18);
+    expect(transitionSec(look1, look2, 'showcase')).toBe(0);
     expect(transitionSec(hookScene, look1, 'looks')).toBe(0);
     expect(transitionSec(look1, look2, 'looks')).toBe(0);
     expect(transitionSec(look1, look2, 'vlog')).toBe(0);
@@ -253,7 +253,7 @@ describe('dựng video', () => {
     const pShow = await probe(outShowcase);
     expect(pShow.streams.find((s) => s.codec_type === 'audio')?.codec_name).toBe('aac');
     expect(Number(pShow.format.duration)).toBeCloseTo(4.0, 1);
-  }, 60_000);
+  }, 90_000);
 });
 
 test('buildTimelineAss: tạo nhiều lớp chữ độc lập đúng frame bắt đầu/kết thúc, tọa độ và góc xoay', () => {

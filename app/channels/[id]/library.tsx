@@ -14,7 +14,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { homePhotoPrompt, masterPhotoPrompt } from '@/lib/script';
+import { DANCE_ROOM_EN, homePhotoPrompt, masterPhotoPrompt } from '@/lib/script';
 import { cn } from '@/lib/utils';
 
 type Field = { key: string; label: string; hint?: string; multiline?: boolean; placeholder?: string };
@@ -95,6 +95,7 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
   const [inFlow, setInFlow] = useState(item.in_flow === 1);
   const [masterId, setMasterId] = useState<string | null>((item.master_id as string | null) ?? null);
   const [homeId, setHomeId] = useState<string | null>((item.home_id as string | null) ?? null);
+  const [danceMasterId, setDanceMasterId] = useState<string | null>((item.dance_master_id as string | null) ?? null);
   const [state, setState] = useState<'saved' | 'saving' | 'error'>('saved');
   const [uploading, setUploading] = useState(false);
   const pending = useRef<Record<string, unknown>>({});
@@ -134,7 +135,7 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
     }
     setUploading(false);
   }
-  async function setSinglePhoto(field: 'masterId' | 'homeId', file?: File) {
+  async function setSinglePhoto(field: 'masterId' | 'homeId' | 'danceMasterId', file?: File) {
     if (!file) return;
     setUploading(true);
     try {
@@ -142,7 +143,8 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
       if (a.kind !== 'image') throw new Error(`"${file.name}" không phải ảnh.`);
       onUploaded(a);
       if (field === 'masterId') setMasterId(a.id);
-      else setHomeId(a.id);
+      else if (field === 'homeId') setHomeId(a.id);
+      else setDanceMasterId(a.id);
       save({ [field]: a.id });
     } catch (e) {
       toast.error((e as Error).message);
@@ -238,13 +240,13 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
             <div className="space-y-0.5">
               <p className="text-sm font-medium">Bộ ảnh nền Sunlit Atelier dùng lại (tạo 1 lần trong Google Flow)</p>
               <p className="text-xs text-muted-foreground">
-                Chữ ký không gian riêng của kênh: phòng thay đồ nắng ấm (tường kem vệt nắng xiên, sàn gỗ ấm, giá treo đồ tối giản góc sau). Tạo một lần rồi tái sử dụng xuyên suốt mọi video.
+                Chữ ký không gian riêng của kênh: phòng thay đồ sáng đèn, rèm voan trắng, đèn LED tên Minh Anh bên phải, sàn gỗ sáng. Tạo một lần rồi tái sử dụng xuyên suốt mọi video.
               </p>
             </div>
             <div className="grid gap-3 sm:grid-cols-2">
               <ReusablePhotoSlot
                 label="Ảnh Master (nền ghép bản phối)"
-                hint="Áo phông trắng trơn + quần suông trung tính trong phòng thay đồ nắng ấm. Làm Image 1 khi ghép các bản phối."
+                hint="Áo phông trắng trơn + quần suông trung tính trong phòng thay đồ rèm trắng. Làm Image 1 khi ghép các bản phối."
                 asset={masterId ? thumbs[masterId] : undefined}
                 uploading={uploading}
                 onCopyPrompt={() => copy(masterPhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh master')}
@@ -253,12 +255,21 @@ function ItemCard({ projectId, config, item, thumbs, onUploaded }: {
               />
               <ReusablePhotoSlot
                 label="Ảnh ở nhà Model Off-Duty (cảnh mở đầu)"
-                hint="Áo hai dây croptop gân kem + quần short len tăm cạp cao ôm dáng khoe eo thon & chân dài, tóc kẹp lơi — hút mắt ngay 2 giây đầu."
+                hint="Áo hai dây croptop gân kem + quần short len tăm cạp cao ôm dáng khoe eo thon & chân dài, tóc kẹp lơi, chân trần — hút mắt ngay 2 giây đầu."
                 asset={homeId ? thumbs[homeId] : undefined}
                 uploading={uploading}
                 onCopyPrompt={() => copy(homePhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }), 'prompt ảnh mở đầu Model Off-Duty')}
                 onPick={(f) => setSinglePhoto('homeId', f)}
                 onClear={() => { setHomeId(null); save({ homeId: null }); }}
+              />
+              <ReusablePhotoSlot
+                label="Ảnh Master Dance (chỉ dùng cho video nhảy)"
+                hint="Đồ cơ bản dễ thay, đứng trong căn hộ cao cấp có đèn LED Minh Anh. Khi ghép outfit cho video nhảy, nền của ảnh này được giữ nguyên."
+                asset={danceMasterId ? thumbs[danceMasterId] : undefined}
+                uploading={uploading}
+                onCopyPrompt={() => copy(masterPhotoPrompt({ id: item.id, name: values.name || 'Character', description: values.description || '', inFlow }, DANCE_ROOM_EN), 'prompt ảnh master dance')}
+                onPick={(f) => setSinglePhoto('danceMasterId', f)}
+                onClear={() => { setDanceMasterId(null); save({ danceMasterId: null }); }}
               />
             </div>
           </div>
